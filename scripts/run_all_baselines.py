@@ -23,6 +23,7 @@ from ruleshift.models import (
     DualFastLatentCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
+    GatedTripleFastCDVAgent,
     LatentCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
@@ -32,7 +33,7 @@ from ruleshift.pretrain import meta_pretrain
 
 
 def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
-    """Build all parameter-comparable (~20K params) contenders."""
+    """Build all parameter-comparable (~20K-24K params) contenders."""
     return [
         ("B0", PurePPOAgent(hidden_dim=112, lr=1.5e-3, update_every_episodes=4, ppo_epochs=3, seed=seed, name="B0_pure_ppo")),
         ("B1", FastSlowLoRAAgent(hidden_dim=104, rank=8, slow_lr=1.5e-3, fast_lr=8e-3, ppo_epochs=3, seed=seed, name="B1_fast_slow_lora")),
@@ -54,6 +55,17 @@ def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
                 lr=1.5e-3,
                 seed=seed,
                 name="A4_dual_fast_cdv",
+            ),
+        ),
+        (
+            "A5",
+            GatedTripleFastCDVAgent(
+                action_dim=ACTION_TOKEN_DIM,
+                action_encoder=extract_option_token,
+                gamma=0.99,
+                lr=1.5e-3,
+                seed=seed,
+                name="A5_gated_triple_fast",
             ),
         ),
     ]
@@ -120,7 +132,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="", help="Optional path to dump JSON results")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4", "A5"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     print(
         f"=== RuleShift-Card Head-to-Head Benchmark ({len(tags)} models) ===\n"

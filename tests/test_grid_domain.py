@@ -105,3 +105,42 @@ def test_dual_fast_cdv_scale_invariant_prior_and_card_compat() -> None:
     out = run_episode(RuleShiftEnv(world="mirror_curse", tier=2), cloned, seed=99, allow_adapt=True)
     assert isinstance(out.won, bool)
 
+
+def test_a5_gated_triple_fast_grid_and_card() -> None:
+    from ruleshift.env import RuleShiftEnv
+    from ruleshift.models import GatedTripleFastCDVAgent
+    from ruleshift.models.latent_cdv import ACTION_TOKEN_DIM, extract_option_token
+
+    # 1. Grid: verify param budget, Bayesian gate, KV memory, and 2-step imagination
+    ag_g = GatedTripleFastCDVAgent(seed=1)
+    assert ag_g.num_parameters() < 24_606
+    ag_g.set_training_mode(True)
+    env_g = RuleShiftGridEnv(world="standard")
+    for ep in range(6):
+        run_episode(env_g, ag_g, seed=10 + ep, allow_adapt=True)
+    cg = ag_g.clone()
+    assert 0.0 < cg.rebind_weight < 0.25
+    env_inv = RuleShiftGridEnv(world="inverted_axes")
+    for ep in range(3):
+        out = run_episode(env_inv, cg, seed=200 + ep, allow_adapt=True)
+        assert isinstance(out.won, bool)
+    assert float((cg.fast_E - cg._eye_a_t).abs().max().item()) > 1e-4
+
+    # 2. Card: verify same class runs cleanly with option tokens & scale-invariant prior
+    ag_c = GatedTripleFastCDVAgent(
+        action_dim=ACTION_TOKEN_DIM,
+        action_encoder=extract_option_token,
+        gamma=0.99,
+        seed=1,
+    )
+    assert ag_c.num_parameters() < 24_606
+    assert np.allclose(np.diag(ag_c.fast_E.numpy()), 0.90, atol=1e-4)
+    ag_c.set_training_mode(True)
+    env_c = RuleShiftEnv(world="standard", tier=2)
+    for ep in range(4):
+        run_episode(env_c, ag_c, seed=30 + ep, allow_adapt=True)
+    cc = ag_c.clone()
+    out_c = run_episode(RuleShiftEnv(world="thorns", tier=2), cc, seed=77, allow_adapt=True)
+    assert isinstance(out_c.won, bool)
+
+

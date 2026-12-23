@@ -31,6 +31,7 @@ from ruleshift.models import (
     DualFastLatentCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
+    GatedTripleFastCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
 )
@@ -46,6 +47,7 @@ def build_grid_contenders(seed: int = 42) -> list[tuple[str, object]]:
         ("B4", TTTWorldModelAgent(hidden_dim=64, latent_dim=16, wm_lr=2e-3, policy_lr=1.5e-3, fast_lr=6e-3, ppo_epochs=3, seed=seed, name="B4_ttt_world_model")),
         ("A3", UniversalLatentCDVAgent(latent_dim=24, hidden_dim=76, nl_basis_dim=24, lr=1.5e-3, seed=seed, name="A3_universal_cdv")),
         ("A4", DualFastLatentCDVAgent(latent_dim=20, hidden_dim=64, nl_basis_dim=24, lr=1.5e-3, seed=seed, name="A4_dual_fast_cdv")),
+        ("A5", GatedTripleFastCDVAgent(seed=seed, name="A5_gated_triple_fast")),
     ]
 
 
@@ -181,7 +183,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A3", "A4"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A3", "A4", "A5"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     jobs = [(t, args.cycles, args.eps_per_world, args.eval_eps, args.seed) for t in tags]
 
