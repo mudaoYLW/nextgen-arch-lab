@@ -18,6 +18,8 @@ import torch
 from ruleshift.baselines import PurePPOAgent
 from ruleshift.eval_suite import FourExamReport, run_four_exams
 from ruleshift.models import (
+    CausalDeltaValueAgent,
+    CausalImaginationV2Agent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     TitansMemoryAgent,
@@ -27,13 +29,15 @@ from ruleshift.pretrain import meta_pretrain
 
 
 def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
-    """Build all 5 parameter-comparable (~20K params) baseline contenders."""
+    """Build all parameter-comparable (~20K params) contenders."""
     return [
         ("B0", PurePPOAgent(hidden_dim=112, lr=1.5e-3, update_every_episodes=4, ppo_epochs=3, seed=seed, name="B0_pure_ppo")),
         ("B1", FastSlowLoRAAgent(hidden_dim=104, rank=8, slow_lr=1.5e-3, fast_lr=8e-3, ppo_epochs=3, seed=seed, name="B1_fast_slow_lora")),
         ("B2", GatedDeltaNetAgent(hidden_dim=64, num_heads=4, head_dim=16, lr=1.5e-3, update_every=4, ppo_epochs=3, seed=seed, name="B2_gated_deltanet")),
         ("B3", TitansMemoryAgent(hidden_dim=64, key_dim=16, mem_hidden=32, val_dim=16, lr=1.5e-3, seed=seed, name="B3_titans_memory")),
         ("B4", TTTWorldModelAgent(hidden_dim=64, latent_dim=16, wm_lr=2e-3, policy_lr=1.5e-3, fast_lr=6e-3, ppo_epochs=3, seed=seed, name="B4_ttt_world_model")),
+        ("A1", CausalDeltaValueAgent(phys_hidden=64, value_hidden=96, learned_basis_dim=16, lr=1.5e-3, seed=seed, name="A1_causal_delta_val")),
+        ("A2", CausalImaginationV2Agent(phys_hidden=64, value_hidden=96, learned_basis_dim=16, lr=1.5e-3, seed=seed, name="A2_cdv_v2")),
     ]
 
 
@@ -88,16 +92,18 @@ def _run_one_contender(args_tuple: tuple[str, int, int, int, int]) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run 5-architecture RuleShift-Card baseline benchmark")
+    parser = argparse.ArgumentParser(description="Run RuleShift-Card architecture benchmark")
     parser.add_argument("--cycles", type=int, default=100, help="Meta-pretraining world cycles per model")
     parser.add_argument("--eps-per-world", type=int, default=10, help="Pretraining episodes per world cycle")
     parser.add_argument("--eval-eps", type=int, default=50, help="Frozen eval episodes per checkpoint")
     parser.add_argument("--workers", type=int, default=4, help="Parallel worker processes")
+    parser.add_argument("--only", type=str, default="", help="Comma-separated subset of IDs (e.g. A1 or B0,A1)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out-json", type=str, default="", help="Optional path to dump JSON results")
     args = parser.parse_args()
 
-    tags = ["B0", "B1", "B2", "B3", "B4"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2"]
+    tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     print(
         f"=== RuleShift-Card 5-Model Head-to-Head Benchmark ===\n"
         f"Meta-pretraining: {args.cycles} world cycles x {args.eps_per_world} eps = "

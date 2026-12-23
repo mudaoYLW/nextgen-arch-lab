@@ -8,6 +8,8 @@ from ruleshift.baselines import PurePPOAgent
 from ruleshift.env import RuleShiftEnv
 from ruleshift.eval_suite import evaluate_frozen, run_episode
 from ruleshift.models import (
+    CausalDeltaValueAgent,
+    CausalImaginationV2Agent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     TitansMemoryAgent,
@@ -24,6 +26,8 @@ from ruleshift.pretrain import meta_pretrain
         lambda: GatedDeltaNetAgent(hidden_dim=48, num_heads=4, head_dim=8, update_every=2, ppo_epochs=2, seed=1),
         lambda: TitansMemoryAgent(hidden_dim=48, key_dim=8, mem_hidden=16, val_dim=8, seed=1),
         lambda: TTTWorldModelAgent(hidden_dim=48, latent_dim=8, train_update_every=2, ppo_epochs=2, seed=1),
+        lambda: CausalDeltaValueAgent(phys_hidden=48, value_hidden=64, learned_basis_dim=8, seed=1),
+        lambda: CausalImaginationV2Agent(phys_hidden=48, value_hidden=64, learned_basis_dim=8, seed=1),
     ],
 )
 def test_agent_pretrain_clone_and_adapt(factory) -> None:
