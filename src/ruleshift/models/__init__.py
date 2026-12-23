@@ -13,6 +13,7 @@ from ruleshift.models.entity_triple_fast_cdv import (
     TripleFastCDVBlock,
     card_obs_to_entities,
     grid_obs_to_entities,
+    seq_obs_to_entities,
 )
 from ruleshift.models.fast_slow_lora import FastSlowActorCritic, FastSlowLinear, FastSlowLoRAAgent
 from ruleshift.models.gated_deltanet import GatedDeltaNetAgent, GatedDeltaNetNetwork
@@ -50,4 +51,5 @@ __all__ = [
     "UniversalLatentCDVAgent",
     "card_obs_to_entities",
     "grid_obs_to_entities",
+    "seq_obs_to_entities",
 ]

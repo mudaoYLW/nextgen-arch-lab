@@ -94,6 +94,31 @@ def card_obs_to_entities(obs: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.nd
     return global_feat, ent_content, _CARD_SLOT_POS
 
 
+def seq_obs_to_entities(obs: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Parse opaque 56-dim RuleShift-Seq obs into `(global_feat[16], ent_content[5, 12], ent_pos[5, 3])`.
+
+    Zero WorldLaw leakage: puts cursor indicator & relative offset in `ent_pos`, and shared
+    register symbol + target symbol + match bit in position-invariant `ent_content`.
+    """
+    global_feat = obs[:16].astype(np.float32)
+    cursor = int(np.argmax(obs[:4]))
+    ent_content = np.zeros((5, 12), dtype=np.float32)
+    ent_pos = np.zeros((5, 3), dtype=np.float32)
+
+    # Token 0: Self / Global anchor
+    ent_content[0, 11] = 1.0
+    ent_pos[0] = (0.0, 0.0, 1.0)
+
+    # Tokens 1..4: Tape registers 0..3 with shared symbol-identity content weights
+    for i in range(4):
+        ent_content[i + 1, 0:5] = obs[16 + i * 5 : 16 + (i + 1) * 5]
+        ent_content[i + 1, 5:10] = obs[36 + i * 5 : 36 + (i + 1) * 5]
+        ent_content[i + 1, 10] = 1.0 - obs[12 + i]  # exact match flag
+        rel = ((i - cursor + 2) % 4) - 2  # signed cyclic offset relative to cursor in {-2,-1,0,+1}
+        ent_pos[i + 1] = (i / 3.0, rel / 2.0, 1.0 if i == cursor else 0.0)
+    return global_feat, ent_content, ent_pos
+
+
 class GatedEntityBlock(nn.Module):
     """Modern Pre-RMSNorm + QK-Norm + G1 Output Gated Attention + SwiGLU Transformer Block."""
 
@@ -164,10 +189,11 @@ class TripleFastCDVBlock(nn.Module):
         num_layers: int = 1,
         ffn_mult: int = 2,
         content_dim: int = 12,
+        conj_dim: int = 12,
         latent_dim: int = 20,
         dyn_hidden: int = 44,
-        nl_basis_dim: int = 16,
-        lat_hidden: int = 40,
+        nl_basis_dim: int = 12,
+        lat_hidden: int = 38,
         lat_nl_dim: int = 12,
     ) -> None:
         super().__init__()
@@ -178,16 +204,18 @@ class TripleFastCDVBlock(nn.Module):
         self.obs_aux_dim = obs_aux_dim
         self.d_model = d_model
         self.content_dim = content_dim
+        self.conj_dim = conj_dim
         self.latent_dim = latent_dim
         self.dyn_hidden = dyn_hidden
         self.nl_basis_dim = nl_basis_dim
         self.lat_nl_dim = lat_nl_dim
         # Joint fast-predicted target: [delta_z (D_z), immediate_reward (1), done_prob (1)]
         self.out_dim = latent_dim + 2
-        # Step-1 fast basis blocks: [e_tilde (A), attended_entity_id c_a (D_c), nonlinear h_dyn (D_nl)]
-        self.step1_basis_dim = action_dim + content_dim + nl_basis_dim
-        # Episodic surprise KV key: normalized [c_a (D_c), h_dyn (D_dyn)] — prioritizes entity identity!
-        self.key_dim = content_dim + dyn_hidden
+        # Step-1 fast basis blocks: [e_tilde (A), c_a (D_c) [+ conj_ae (D_conj)], nonlinear h_dyn (D_nl)]
+        self.entity_fast_dim = content_dim + conj_dim
+        self.step1_basis_dim = action_dim + self.entity_fast_dim + nl_basis_dim
+        # Episodic surprise KV key: normalized [c_a, (conj_ae), h_dyn]
+        self.key_dim = content_dim + conj_dim + dyn_hidden
 
         # 1. Shared Entity Token Embeddings + Global Context Embedding
         self.global_embed = nn.Sequential(
@@ -213,6 +241,15 @@ class TripleFastCDVBlock(nn.Module):
         self.cross_q_norm = nn.RMSNorm(d_model)
         self.cross_k_norm = nn.RMSNorm(d_model)
         self.cross_scale = 1.0 / math.sqrt(d_model)
+
+        # Position-invariant conjunctive (Action x Entity) bilinear basis for non-additive symbolic rules
+        # (e.g., OP0 on sym=1 -> crash vs OP4 on sym=1 -> safe; F_5 affine (2s+3)%5 vs (3s+1)%5!)
+        if conj_dim > 0:
+            self.conj_c = nn.Linear(content_dim, conj_dim, bias=False)
+            self.conj_a = nn.Linear(action_dim, conj_dim, bias=False)
+        else:
+            self.conj_c = None
+            self.conj_a = None
 
         # 3. Asymmetric Step-1 Dynamics + Reward + Termination + Anti-Blindness dx_aux
         self.dyn_trunk = nn.Sequential(
@@ -258,18 +295,9 @@ class TripleFastCDVBlock(nn.Module):
         ent_pos: torch.Tensor,
         ent_pad_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Encode variable-length entity set -> `(z, h_state, E_ctx, V_id)`.
-
-        Shapes:
-          - global_feat: `(B, D_g)`
-          - ent_content: `(B, N, C_in)`
-          - ent_pos: `(B, N, D_p)`
-          - returns: `z (B, D_z)`, `h_state (B, D)`, `E_ctx (B, N, D)`, `V_id (B, N, D_c)`
-        """
-        B, N, _ = ent_content.shape
+        """Encode variable-length entity set -> `(z, h_state, E_ctx, V_id)`."""
         g_tok = self.global_embed(global_feat)  # (B, D)
         e_in = self.ent_in_proj(torch.cat([ent_content, ent_pos], dim=-1))  # (B, N, D)
-        # Inject global context into token 0 (the self/RUNCTX anchor)
         e_in = e_in.clone()
         e_in[:, 0, :] = e_in[:, 0, :] + g_tok
 
@@ -303,18 +331,14 @@ class TripleFastCDVBlock(nn.Module):
         return_dx: bool = False,
         return_attn: bool = False,
     ) -> tuple[torch.Tensor, ...]:
-        """Evaluate Step-1 transition prior for batched `(state, e_tilde)` pairs.
-
-        Inputs can have batch dim `B` (for training) or `M` (multiple candidate actions on same state).
-        """
-        # Action-to-Entity QK-Norm Cross-Attention -> attended position-invariant entity identity c_a!
-        q = self.cross_q_norm(self.cross_q(torch.cat([h_state, e_tilde], dim=-1)))  # (B, D)
-        k = self.cross_k_norm(self.cross_k(E_ctx))  # (B, N, D)
+        """Evaluate Step-1 transition prior for batched `(state, e_tilde)` pairs."""
+        q = self.cross_q_norm(self.cross_q(torch.cat([h_state, e_tilde], dim=-1)))
+        k = self.cross_k_norm(self.cross_k(E_ctx))
         logits = torch.einsum("bd,bnd->bn", q, k) * (self.cross_scale * 2.5)
         if ent_pad_mask is not None:
             logits = logits.masked_fill(ent_pad_mask, -1e9)
-        alpha = F.softmax(logits, dim=-1)  # (B, N)
-        c_a = torch.einsum("bn,bnc->bc", alpha, V_id)  # (B, D_c) — POSITION-INVARIANT ENTITY ID!
+        alpha = F.softmax(logits, dim=-1)
+        c_a = torch.einsum("bn,bnc->bc", alpha, V_id)
 
         dyn_in = torch.cat([h_state, global_feat, e_tilde, c_a], dim=-1)
         h = self.dyn_trunk(dyn_in)
@@ -323,15 +347,16 @@ class TripleFastCDVBlock(nn.Module):
         done_logit = self.done_head(h).squeeze(-1)
 
         nl_psi = torch.tanh(self.basis_h(h))
-        # Three semantically factorized fast basis blocks: [global action, attended entity ID, context]
-        psi = torch.cat([e_tilde, c_a, 0.55 * nl_psi], dim=-1)
-
-        # Surprise KV key weights entity identity strongly (0.80) + mild context (0.20) for 1-shot transfer!
-        key_h = F.normalize(
-            torch.cat([0.85 * F.normalize(c_a, p=2, dim=-1, eps=1e-6), 0.35 * F.normalize(h, p=2, dim=-1, eps=1e-6)], dim=-1),
-            p=2,
-            dim=-1,
-        )
+        c_norm = F.normalize(c_a, p=2, dim=-1, eps=1e-6)
+        h_norm = F.normalize(h, p=2, dim=-1, eps=1e-6)
+        if self.conj_c is not None and self.conj_a is not None:
+            conj_ae = torch.tanh(self.conj_c(c_a)) * torch.tanh(self.conj_a(e_tilde))
+            psi = torch.cat([e_tilde, c_a, 0.85 * conj_ae, 0.55 * nl_psi], dim=-1)
+            conj_norm = F.normalize(conj_ae, p=2, dim=-1, eps=1e-6)
+            key_h = F.normalize(torch.cat([0.75 * c_norm, 0.55 * conj_norm, 0.30 * h_norm], dim=-1), p=2, dim=-1)
+        else:
+            psi = torch.cat([e_tilde, c_a, 0.55 * nl_psi], dim=-1)
+            key_h = F.normalize(torch.cat([0.85 * c_norm, 0.35 * h_norm], dim=-1), p=2, dim=-1)
 
         out: list[torch.Tensor] = [prior_dz, prior_rew, done_logit, psi, key_h]
         if return_dx:
@@ -435,10 +460,11 @@ class EntityTripleFastCDVAgent(BaseAgent):
         num_heads: int = 2,
         num_layers: int = 1,
         content_dim: int = 12,
+        conj_dim: int = 12,
         latent_dim: int = 20,
         dyn_hidden: int = 44,
-        nl_basis_dim: int = 16,
-        lat_hidden: int = 40,
+        nl_basis_dim: int = 12,
+        lat_hidden: int = 38,
         lat_nl_dim: int = 12,
         # Bayesian Input Rebinding & Model-Selection Gate
         enable_rebind: bool = True,
@@ -490,6 +516,7 @@ class EntityTripleFastCDVAgent(BaseAgent):
             num_heads=num_heads,
             num_layers=num_layers,
             content_dim=content_dim,
+            conj_dim=conj_dim,
             latent_dim=latent_dim,
             dyn_hidden=dyn_hidden,
             nl_basis_dim=nl_basis_dim,
@@ -538,11 +565,11 @@ class EntityTripleFastCDVAgent(BaseAgent):
 
         # Fast Memory 2: Entity-Aware 3-Tier SPD-RLS (H_id vs H_rebind) + Step-2 Latent RLS
         self.rls_id = _EntityAwareSPDLinearRLS(
-            self.action_dim, content_dim, nl_basis_dim, self.out_dim,
+            self.action_dim, self.net.entity_fast_dim, nl_basis_dim, self.out_dim,
             lambda_action=lambda_action, lambda_entity=lambda_entity, lambda_nl=lambda_nl, rls_gamma=rls_gamma,
         )
         self.rls_rb = _EntityAwareSPDLinearRLS(
-            self.action_dim, content_dim, nl_basis_dim, self.out_dim,
+            self.action_dim, self.net.entity_fast_dim, nl_basis_dim, self.out_dim,
             lambda_action=lambda_action, lambda_entity=lambda_entity, lambda_nl=lambda_nl, rls_gamma=rls_gamma,
         )
         self.rls_lat_id = _SPDLinearRLS(

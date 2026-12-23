@@ -63,7 +63,8 @@ uv run python scripts/calibrate_sandbox.py
 > - 100% 潜空间通用架构 `A3 (Latent-CDV)` 3 种子验证：[docs/03_latent_cdv_generalization.md](docs/03_latent_cdv_generalization.md)
 > - 跨领域盲测（非卡牌 5×5 空间物理 `RuleShift-Grid`）与 `A4.2 (Dual-Fast Latent-CDV)`：[docs/04_cross_domain_dual_fast.md](docs/04_cross_domain_dual_fast.md)
 > - 跨领域全能突破 `A5.1 (Gated Triple-Fast Latent-CDV)` 3 种子与消融实证：[docs/05_a5_gated_triple_fast.md](docs/05_a5_gated_triple_fast.md)
-> - **可插拔实体 Transformer 底座 `A6 (Entity-Transformer + TripleFastCDVBlock)` 打穿 `lava_swap` 并接入 `spire-rl-lab` Lv.7**：[docs/06_a6_entity_triple_fast.md](docs/06_a6_entity_triple_fast.md)
+> - 可插拔实体 Transformer 底座 `A6 (Entity-Transformer + TripleFastCDVBlock)` 打穿 `lava_swap` 并接入 `spire-rl-lab` Lv.7：[docs/06_a6_entity_triple_fast.md](docs/06_a6_entity_triple_fast.md)
+> - **领域三盲测（纯符号算法状态机 `RuleShift-Seq`）与 `A6.1` 通用边界测绘**：[docs/07_domain3_symbolic_seq.md](docs/07_domain3_symbolic_seq.md)
 
 ### 领域一：`RuleShift-Card`（12 卡多回合战斗）
 
@@ -99,6 +100,23 @@ uv run python scripts/calibrate_sandbox.py
 | `A4.2` | `Dual-Fast Latent-CDV`（3 种子，纯 1 步） | 21,907 | 15.7% | 29.3% | 41.2% | 38.3% | 51.3% | 62.7% | 15.3% | 35.3% | 50→59% | 35.8% |
 | `A5.1` | `Gated Triple-Fast Latent-CDV`（3 种子，MLP） | 23,433 | 17.8% | 34.3% | 46.0% | 51.5% | 64.0% | 58.0% | 27.3% | 34.7% | 67→71% | **🔥 47.1%** |
 | **`A6`** | **`Entity-Transformer + TripleFastCDVBlock`**（3 种子，**零 `deltas`、零反传**） | **23,701** | **🔥 23.7%** | **🔥 47.0%** | **🔥 63.8% ± 6.8%** | **🔥 62.5% ± 4.9%** | **🔥 78.7%** | **🔥 68.7%** | **🔥 68.7%** | **🔥 39.3%** | **🔥 68→75%** | **42.5%** |
+
+### 领域三：`RuleShift-Seq`（纯符号 / 算法 4 寄存器状态机盲测）
+
+> **标定参考**（单核 **22,030 steps/s**，`1,800 局` 同预算预训练，零卡牌、零空间坐标）：4 个严格未见算法法则（`cipher_invert` 算术/指针反转 + 左旋 / `mod_multiply` 非线性伽罗瓦域 $(2s+3)\bmod 5$ / `op_permute` 5 指令未知 CPU 乱序 / `cursed_symbol` 非法符号 `2` 崩盘 + 补码 `4-s`）上，Random `11.0%`，Static-Std `20.2%`，BFS Oracle **`100.0%`**。运行命令：`uv run python scripts/run_seq_benchmark.py`。
+
+| 架构编号 | 模型 / 核心机制 | 参数量 | PreWR | E1@1 | E1@5 | **E1@10** | **E1@25** | `ciph` | `mod` | **`perm`** | **`curs`** | **`W0` 零遗忘** | **E4 (50% 噪)** |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `B0` | `PurePPOAgent` | 19,942 | 6.0% | 5.5% | 5.5% | 5.5% | 5.5% | 0% | 12% | 10% | **0%** | **0→0%** | 5.3% |
+| `B1` | `FastSlowLoRAAgent` | 21,595 | 19.0% | 13.0% | 13.5% | 8.0% | 7.0% | 12% | 20% | **0%** | **0%** | **6→8%** | 11.3% |
+| `B2` | `GatedDeltaNetAgent`（含 `deltas`） | 24,606 | 1.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0% | 0% | **0%** | **0%** | **0→4%** | 2.0% |
+| `B3` | `TitansMemoryAgent`（含 `deltas`） | 21,409 | 10.0% | 13.0% | 13.0% | 13.0% | 13.0% | 36% | 16% | **0%** | **0%** | **6→6%** | 10.7% |
+| `B4` | `TTTWorldModelAgent`（含 `deltas`） | 19,491 | 10.0% | 13.0% | 13.0% | 13.0% | 13.0% | 36% | 16% | **0%** | **0%** | **6→6%** | 10.7% |
+| `A4.2` | `Dual-Fast Latent-CDV`（MLP） | 21,907 | 13.0% | 4.0% | 7.0% | 5.0% | 15.0% | 0% | 12% | 8% | **0%** | **4→6%** | 5.3% |
+| `A5.1` | `Gated Triple-Fast`（MLP） | 23,433 | 16.0% | 16.0% | 19.0% | 14.5% | 7.0% | 36% | 16% | 4% | 2% | **10→10%** | 14.7% |
+| `A6.0` | `Entity-CDV`（加性实体基，`s=42`） | 23,917 | 45.0% | 22.5% | 31.5% | 29.0% | 33.5% | 34% | 16% | 32% | 34% | 62→60% | 32.0% |
+| **`A6.1`** | **`Entity-CDV + 合取双线性基`**（3 种子，**零 `deltas`、零反传**） | **23,819** | **🔥 58.0%** | **🔥 22.7%** | **🔥 44.3%** | **🔥 43.3% ± 0.6%** | **🔥 46.0% ± 0.8%** | **🔥 41.3%** | 14.0% | **🔥 68.0%** | **🔥 50.0%** | **🔥 77→85%** | **🔥 39.8%** |
+
 
 
 
