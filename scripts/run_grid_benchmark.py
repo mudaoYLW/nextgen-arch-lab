@@ -30,12 +30,15 @@ from ruleshift.eval_suite import run_episode
 from ruleshift.models import (
     DualFastLatentCDVAgent,
     EntityTripleFastCDVAgent,
+    EquivariantSlotCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     GatedTripleFastCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
     grid_obs_to_entities,
+    grid_obs_to_slots,
+    grid_slot_edges,
 )
 from ruleshift.models.universal_latent_cdv import UniversalLatentCDVAgent
 
@@ -59,6 +62,20 @@ def build_grid_contenders(seed: int = 42) -> list[tuple[str, object]]:
                 pos_dim=3,
                 seed=seed,
                 name="A6_entity_triple_fast",
+            ),
+        ),
+        (
+            "A8",
+            EquivariantSlotCDVAgent(
+                slot_parser=grid_obs_to_slots,
+                rel_edges=grid_slot_edges(),
+                g_dim=16,
+                x_dim=6,
+                c_dim=0,
+                p_dim=3,
+                gamma=0.96,
+                seed=seed,
+                name="A8_equivariant_slot",
             ),
         ),
     ]
@@ -196,7 +213,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A3", "A4", "A5", "A6"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A3", "A4", "A5", "A6", "A8"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     jobs = [(t, args.cycles, args.eps_per_world, args.eval_eps, args.seed) for t in tags]
 

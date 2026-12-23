@@ -23,6 +23,16 @@ from ruleshift.models.equivariant_entity_cdv import (
     seq_pos_from_global_torch,
     seq_rel_edges,
 )
+from ruleshift.models.equivariant_slot_cdv import (
+    EquivariantSlotCDVAgent,
+    EquivariantSlotWorldNet,
+    card_obs_to_slots,
+    card_slot_edges,
+    grid_obs_to_slots,
+    grid_slot_edges,
+    seq_obs_to_slots,
+    seq_slot_edges,
+)
 from ruleshift.models.fast_slow_lora import FastSlowActorCritic, FastSlowLinear, FastSlowLoRAAgent
 from ruleshift.models.gated_deltanet import GatedDeltaNetAgent, GatedDeltaNetNetwork
 from ruleshift.models.gated_triple_fast_cdv import GatedTripleFastCDVAgent, TripleFastCDVNet
@@ -40,6 +50,8 @@ __all__ = [
     "EntityTripleFastCDVAgent",
     "EquivariantEntityCDVAgent",
     "EquivariantEntityWorldNet",
+    "EquivariantSlotCDVAgent",
+    "EquivariantSlotWorldNet",
     "FastSlowActorCritic",
     "FastSlowLinear",
     "FastSlowLoRAAgent",
@@ -60,10 +72,16 @@ __all__ = [
     "TripleFastCDVNet",
     "UniversalLatentCDVAgent",
     "card_obs_to_entities",
+    "card_obs_to_slots",
+    "card_slot_edges",
     "grid_obs_to_entities",
+    "grid_obs_to_slots",
+    "grid_slot_edges",
     "seq_obs_to_entities",
     "seq_obs_to_equivariant",
+    "seq_obs_to_slots",
     "seq_pos_from_global",
     "seq_pos_from_global_torch",
     "seq_rel_edges",
+    "seq_slot_edges",
 ]

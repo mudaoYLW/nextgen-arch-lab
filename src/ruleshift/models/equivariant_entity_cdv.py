@@ -151,15 +151,17 @@ class _BlockSPDLinearRLS:
         p_psi = psi @ self.P
         return np.sqrt(np.maximum(0.0, np.sum(psi * p_psi, axis=-1)))
 
-    def update(self, psi: np.ndarray, residual: np.ndarray) -> None:
+    def update(self, psi: np.ndarray, residual: np.ndarray, *, obs_noise_var: float = 1.0) -> None:
         err = np.clip(residual, -self.clip_err, self.clip_err)
         p_psi = self.P @ psi
-        denom = 1.0 + float(np.dot(psi, p_psi))
+        r_var = max(float(obs_noise_var), 1e-3)
+        denom = r_var + float(np.dot(psi, p_psi))
         gain = p_psi / max(denom, 1e-6)
 
         self.S = np.clip(self.S + np.outer(gain, err), -self.clip_w, self.clip_w)
-        I_minus = self._eye_k - np.outer(gain, psi)
-        P_post = (I_minus @ self.P @ I_minus.T) + np.outer(gain, gain)
+        # Exact O(K^2) algebraic identity for Kalman Joseph form (I - g psi^T) P (I - psi g^T) + R * g g^T
+        gv = np.outer(gain, p_psi)
+        P_post = self.P - gv - gv.T + denom * np.outer(gain, gain)
         leak = 1.0 - self.rls_gamma
         self.P = (1.0 - leak) * P_post + leak * self._prior_P0
         self.P = 0.5 * (self.P + self.P.T)

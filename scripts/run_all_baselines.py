@@ -22,6 +22,7 @@ from ruleshift.models import (
     CausalImaginationV2Agent,
     DualFastLatentCDVAgent,
     EntityTripleFastCDVAgent,
+    EquivariantSlotCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     GatedTripleFastCDVAgent,
@@ -29,13 +30,15 @@ from ruleshift.models import (
     TitansMemoryAgent,
     TTTWorldModelAgent,
     card_obs_to_entities,
+    card_obs_to_slots,
+    card_slot_edges,
 )
 from ruleshift.models.latent_cdv import ACTION_TOKEN_DIM, extract_option_token
 from ruleshift.pretrain import meta_pretrain
 
 
 def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
-    """Build all parameter-comparable (~20K-24K params) contenders."""
+    """Build all parameter-comparable (~20K-24.5K params) contenders."""
     return [
         ("B0", PurePPOAgent(hidden_dim=112, lr=1.5e-3, update_every_episodes=4, ppo_epochs=3, seed=seed, name="B0_pure_ppo")),
         ("B1", FastSlowLoRAAgent(hidden_dim=104, rank=8, slow_lr=1.5e-3, fast_lr=8e-3, ppo_epochs=3, seed=seed, name="B1_fast_slow_lora")),
@@ -83,6 +86,23 @@ def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
                 lr=1.5e-3,
                 seed=seed,
                 name="A6_entity_triple_fast",
+            ),
+        ),
+        (
+            "A8",
+            EquivariantSlotCDVAgent(
+                action_dim=ACTION_TOKEN_DIM,
+                action_encoder=extract_option_token,
+                slot_parser=card_obs_to_slots,
+                rel_edges=card_slot_edges(),
+                g_dim=16,
+                x_dim=11,
+                c_dim=0,
+                p_dim=3,
+                gamma=0.99,
+                lr=1.5e-3,
+                seed=seed,
+                name="A8_equivariant_slot",
             ),
         ),
     ]
@@ -149,7 +169,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="", help="Optional path to dump JSON results")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4", "A5", "A6"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4", "A5", "A6", "A8"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     print(
         f"=== RuleShift-Card Head-to-Head Benchmark ({len(tags)} models) ===\n"

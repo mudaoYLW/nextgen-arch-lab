@@ -34,12 +34,15 @@ from ruleshift.models import (
     DualFastLatentCDVAgent,
     EntityTripleFastCDVAgent,
     EquivariantEntityCDVAgent,
+    EquivariantSlotCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     GatedTripleFastCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
     seq_obs_to_entities,
+    seq_obs_to_slots,
+    seq_slot_edges,
 )
 
 
@@ -68,6 +71,20 @@ def build_seq_contenders(seed: int = 42) -> list[tuple[str, object]]:
             EquivariantEntityCDVAgent(
                 seed=seed,
                 name="A7_equivariant_cdv",
+            ),
+        ),
+        (
+            "A8",
+            EquivariantSlotCDVAgent(
+                slot_parser=seq_obs_to_slots,
+                rel_edges=seq_slot_edges(),
+                g_dim=5,
+                x_dim=5,
+                c_dim=5,
+                p_dim=4,
+                gamma=0.96,
+                seed=seed,
+                name="A8_equivariant_slot",
             ),
         ),
     ]
@@ -205,7 +222,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A4", "A5", "A6", "A7"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A4", "A5", "A6", "A7", "A8"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     jobs = [(t, args.cycles, args.eps_per_world, args.eval_eps, args.seed) for t in tags]
 
