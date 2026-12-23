@@ -33,6 +33,7 @@ from ruleshift.eval_suite import run_episode
 from ruleshift.models import (
     DualFastLatentCDVAgent,
     EntityTripleFastCDVAgent,
+    EquivariantEntityCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     GatedTripleFastCDVAgent,
@@ -60,6 +61,13 @@ def build_seq_contenders(seed: int = 42) -> list[tuple[str, object]]:
                 pos_dim=3,
                 seed=seed,
                 name="A6_entity_triple_fast",
+            ),
+        ),
+        (
+            "A7",
+            EquivariantEntityCDVAgent(
+                seed=seed,
+                name="A7_equivariant_cdv",
             ),
         ),
     ]
@@ -197,7 +205,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A4", "A5", "A6"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A4", "A5", "A6", "A7"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     jobs = [(t, args.cycles, args.eps_per_world, args.eval_eps, args.seed) for t in tags]
 
