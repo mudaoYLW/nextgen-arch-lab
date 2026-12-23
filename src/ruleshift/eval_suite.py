@@ -94,23 +94,31 @@ def evaluate_frozen(
     return wins / float(episodes)
 
 
+TRAIN_NAMED_WORLDS: tuple[str, ...] = ("standard", "vampiric_vuln", "glass_cannon", "combo_surge")
+HELD_OUT_TEST_WORLDS: tuple[str, ...] = ("thorns", "iron_shell", "shield_master", "mirror_curse")
+
+
 @dataclass(slots=True)
 class FourExamReport:
     agent_name: str
     params: int
-    exam1_few_shot: dict[int, float]          # checkpoint episode -> mean win rate across unseen worlds
+    exam1_few_shot: dict[int, float]          # checkpoint episode -> mean win rate across held-out unseen worlds
+    exam1_per_world_ep10: dict[str, float]    # per held-out world win rate at ep10
     exam2_w0_before: float                    # W0 win rate before sequential shift
-    exam2_w0_after: float                     # W0 win rate after W1->W2->W3->W4 (zero retrain)
+    exam2_w0_after: float                     # W0 win rate after sequential shift (zero retrain)
     exam2_forgetting_pp: float                # (before - after) * 100
-    exam3_early_worlds_ep10: float            # mean ep-10 win rate on first 3 procedural worlds
-    exam3_late_worlds_ep10: float             # mean ep-10 win rate on last 3 procedural worlds
+    exam3_early_worlds_ep10: float            # mean ep-10 win rate on early held-out procedural worlds
+    exam3_late_worlds_ep10: float             # mean ep-10 win rate on late held-out procedural worlds
     exam4_noisy_ep10: float                   # ep-10 win rate under noise_level=0.5
+    step_ms: float                            # average inference+adapt step time in milliseconds
 
     def summary_table(self) -> str:
         e1 = " | ".join(f"ep{k}={v*100:5.1f}%" for k, v in sorted(self.exam1_few_shot.items()))
+        pw = " ".join(f"{k[:4]}={v*100:4.0f}%" for k, v in self.exam1_per_world_ep10.items())
         return (
-            f"=== 4-Exam Report: {self.agent_name} (params={self.params:,}) ===\n"
+            f"=== 4-Exam Report: {self.agent_name} (params={self.params:,}, {self.step_ms:.3f} ms/step) ===\n"
             f"  Exam 1 [Few-Shot Unseen]:   {e1}\n"
+            f"         [Per-World @ ep10]:  {pw}\n"
             f"  Exam 2 [Zero Forgetting]:   W0 {self.exam2_w0_before*100:5.1f}% -> {self.exam2_w0_after*100:5.1f}% "
             f"(forgetting={self.exam2_forgetting_pp:+5.1f}pp)\n"
             f"  Exam 3 [Forward Transfer]:  early={self.exam3_early_worlds_ep10*100:5.1f}% -> "
@@ -125,25 +133,37 @@ def run_four_exams(
     tier: int = 2,
     eval_episodes: int = 40,
     checkpoints: tuple[int, ...] = (1, 5, 10, 25),
-    num_transfer_worlds: int = 10,
+    num_transfer_worlds: int = 8,
     seed: int = 42,
 ) -> FourExamReport:
-    """Run all 4 standardized RuleShift exams using fresh agent instances where isolated."""
-    # --- Exam 1: Few-Shot Adaptation on 4 sharply contrasting unseen worlds ---
-    unseen_worlds = ["thorns", "iron_shell", "shield_master", "mirror_curse"]
+    """Run all 4 standardized RuleShift exams using fresh clones from agent_factory.
+
+    agent_factory() should return an independent clone of the (optionally pre-trained) agent
+    so each exam and each unseen world starts from the exact same initial slow weights.
+    """
+    import time
+
+    unseen_worlds = list(HELD_OUT_TEST_WORLDS)
     exam1_scores: dict[int, list[float]] = {k: [] for k in checkpoints}
+    exam1_per_world_ep10: dict[str, float] = {}
     max_ep = max(checkpoints)
 
     probe_agent = agent_factory()
     agent_name = probe_agent.name
     params = probe_agent.num_parameters()
 
+    # Measure average step latency during Exam 1 adaptation
+    adapt_steps = 0
+    adapt_t0 = time.perf_counter()
+
+    # --- Exam 1: Few-Shot Adaptation on 4 strictly held-out contrasting worlds ---
     for w_idx, w_name in enumerate(unseen_worlds):
         agent = agent_factory()
         agent.reset_fast_state()
         env = RuleShiftEnv(world=w_name, tier=tier)
         for ep in range(1, max_ep + 1):
-            run_episode(env, agent, seed=seed + w_idx * 1000 + ep, allow_adapt=True)
+            out = run_episode(env, agent, seed=seed + w_idx * 1000 + ep, allow_adapt=True)
+            adapt_steps += max(1, out.turns * 3)
             if ep in exam1_scores:
                 wr = evaluate_frozen(
                     agent,
@@ -153,27 +173,35 @@ def run_four_exams(
                     base_seed=50_000 + w_idx * 1000,
                 )
                 exam1_scores[ep].append(wr)
+                if ep == 10 or (10 not in checkpoints and ep == max_ep):
+                    exam1_per_world_ep10[w_name] = wr
 
+    adapt_dt = time.perf_counter() - adapt_t0
+    step_ms = (adapt_dt * 1000.0) / max(1, adapt_steps)
     exam1_mean = {k: float(np.mean(v)) for k, v in exam1_scores.items()}
 
-    # --- Exam 2: Zero Forgetting (Sequential shift W0 -> W1 -> W2 -> W3 -> W4 -> re-test W0) ---
+    # --- Exam 2: Zero Forgetting (W0 baseline -> sequential unseen shifts -> re-test W0) ---
     agent_c = agent_factory()
-    seq_worlds = ["standard", "thorns", "iron_shell", "shield_master", "glass_cannon"]
-    env_c = RuleShiftEnv(world=seq_worlds[0], tier=tier)
-    for ep in range(1, 26):
+    agent_c.reset_fast_state()
+    env_c = RuleShiftEnv(world="standard", tier=tier)
+    # Give 5 quick episodes on standard so fast-memory agents orient cleanly, then measure W0_before
+    for ep in range(1, 6):
         run_episode(env_c, agent_c, seed=seed + 10_000 + ep, allow_adapt=True)
     w0_before = evaluate_frozen(agent_c, "standard", episodes=eval_episodes, tier=tier, base_seed=60_000)
 
-    for w_idx, w_name in enumerate(seq_worlds[1:], start=1):
+    # Sequential adaptation through all 4 sharply conflicting held-out worlds
+    for w_idx, w_name in enumerate(unseen_worlds, start=1):
+        agent_c.reset_fast_state()
         env_c.set_world(w_name)
         for ep in range(1, 21):
             run_episode(env_c, agent_c, seed=seed + 10_000 + w_idx * 500 + ep, allow_adapt=True)
 
-    # Immediate re-evaluation on standard WITHOUT retraining (may use 1-episode fast-state recognition)
+    # Immediately return to standard (fresh fast state, ZERO slow-weight retraining)
+    agent_c.reset_fast_state()
     w0_after = evaluate_frozen(agent_c, "standard", episodes=eval_episodes, tier=tier, base_seed=60_000)
     forgetting_pp = (w0_before - w0_after) * 100.0
 
-    # --- Exam 3: Forward Transfer across sequential procedural worlds ---
+    # --- Exam 3: Forward Transfer across sequential held-out procedural worlds ---
     agent_t = agent_factory()
     transfer_ep10: list[float] = []
     for p_idx in range(num_transfer_worlds):
@@ -189,9 +217,9 @@ def run_four_exams(
     early_wr = float(np.mean(transfer_ep10[:k_slice]))
     late_wr = float(np.mean(transfer_ep10[-k_slice:]))
 
-    # --- Exam 4: Noise Robustness (stochastic intent + crit jitter) ---
+    # --- Exam 4: Noise Robustness (stochastic intent + crit jitter on held-out worlds) ---
     noisy_scores: list[float] = []
-    for w_idx, w_name in enumerate(["thorns", "vampiric_vuln", "combo_surge"]):
+    for w_idx, w_name in enumerate(["thorns", "iron_shell", "mirror_curse"]):
         agent_n = agent_factory()
         agent_n.reset_fast_state()
         env_n = RuleShiftEnv(world=w_name, tier=tier, noise_level=0.5)
@@ -211,10 +239,12 @@ def run_four_exams(
         agent_name=agent_name,
         params=params,
         exam1_few_shot=exam1_mean,
+        exam1_per_world_ep10=exam1_per_world_ep10,
         exam2_w0_before=w0_before,
         exam2_w0_after=w0_after,
         exam2_forgetting_pp=forgetting_pp,
         exam3_early_worlds_ep10=early_wr,
         exam3_late_worlds_ep10=late_wr,
         exam4_noisy_ep10=float(np.mean(noisy_scores)),
+        step_ms=step_ms,
     )

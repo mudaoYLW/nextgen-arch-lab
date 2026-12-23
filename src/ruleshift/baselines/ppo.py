@@ -8,6 +8,7 @@ architectures are measured on the 4-exam benchmark.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import copy
 import numpy as np
 import torch
 import torch.nn as nn
@@ -76,7 +77,7 @@ class PurePPOAgent(BaseAgent):
         clip_eps: float = 0.2,
         ent_coef: float = 0.02,
         vf_coef: float = 0.5,
-        update_every_episodes: int = 5,
+        update_every_episodes: int = 4,
         ppo_epochs: int = 4,
         seed: int = 0,
         name: str = "pure_ppo_mlp",
@@ -94,11 +95,25 @@ class PurePPOAgent(BaseAgent):
         self.vf_coef = vf_coef
         self.update_every_episodes = update_every_episodes
         self.ppo_epochs = ppo_epochs
+        self.training_mode: bool = False
 
         self.buffer = _RolloutBuffer()
         self._episodes_in_buf = 0
         self._last_logp: float = 0.0
         self._last_value: float = 0.0
+
+    def set_training_mode(self, mode: bool) -> None:
+        self.training_mode = mode
+
+    def reset_fast_state(self) -> None:
+        self.buffer.clear()
+        self._episodes_in_buf = 0
+
+    def clone(self) -> PurePPOAgent:
+        cloned = copy.deepcopy(self)
+        cloned.set_training_mode(False)
+        cloned.reset_fast_state()
+        return cloned
 
     def num_parameters(self) -> int:
         return sum(p.numel() for p in self.model.parameters() if p.requires_grad)
