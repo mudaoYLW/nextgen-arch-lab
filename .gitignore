@@ -1,0 +1,20 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+dist/
+build/
+
+# Experiment outputs & checkpoints
+runs/
+checkpoints/
+*.pt
+*.pth
+*.jsonl
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
