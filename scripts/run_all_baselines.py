@@ -20,12 +20,14 @@ from ruleshift.eval_suite import FourExamReport, run_four_exams
 from ruleshift.models import (
     CausalDeltaValueAgent,
     CausalImaginationV2Agent,
+    DualFastLatentCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     LatentCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
 )
+from ruleshift.models.latent_cdv import ACTION_TOKEN_DIM, extract_option_token
 from ruleshift.pretrain import meta_pretrain
 
 
@@ -40,6 +42,20 @@ def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
         ("A1", CausalDeltaValueAgent(phys_hidden=64, value_hidden=96, learned_basis_dim=16, lr=1.5e-3, seed=seed, name="A1_causal_delta_val")),
         ("A2", CausalImaginationV2Agent(phys_hidden=64, value_hidden=96, learned_basis_dim=16, lr=1.5e-3, seed=seed, name="A2_cdv_v2")),
         ("A3", LatentCDVAgent(latent_dim=24, hidden_dim=72, nl_basis_dim=24, lr=1.5e-3, seed=seed, name="A3_latent_cdv")),
+        (
+            "A4",
+            DualFastLatentCDVAgent(
+                action_dim=ACTION_TOKEN_DIM,
+                action_encoder=extract_option_token,
+                latent_dim=20,
+                hidden_dim=64,
+                nl_basis_dim=24,
+                gamma=0.99,
+                lr=1.5e-3,
+                seed=seed,
+                name="A4_dual_fast_cdv",
+            ),
+        ),
     ]
 
 
@@ -104,10 +120,10 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="", help="Optional path to dump JSON results")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     print(
-        f"=== RuleShift-Card 5-Model Head-to-Head Benchmark ===\n"
+        f"=== RuleShift-Card Head-to-Head Benchmark ({len(tags)} models) ===\n"
         f"Meta-pretraining: {args.cycles} world cycles x {args.eps_per_world} eps = "
         f"{args.cycles * args.eps_per_world} episodes/model | eval_eps={args.eval_eps} | workers={args.workers}\n",
         flush=True,

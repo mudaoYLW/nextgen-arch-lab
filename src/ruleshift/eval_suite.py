@@ -41,7 +41,7 @@ def run_episode(
     total_reward = 0.0
     won = False
     turns = 1
-    player_hp = env.player_hp
+    player_hp = int(getattr(env, "player_hp", 0))
 
     while not done:
         action = agent.act(obs, mask, deterministic=deterministic)
