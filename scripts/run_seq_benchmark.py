@@ -31,6 +31,7 @@ from ruleshift.domains import (
 )
 from ruleshift.eval_suite import run_episode
 from ruleshift.models import (
+    DeltaWorldTransformerAgent,
     DualFastLatentCDVAgent,
     EntityTripleFastCDVAgent,
     EquivariantEntityCDVAgent,
@@ -85,6 +86,21 @@ def build_seq_contenders(seed: int = 42) -> list[tuple[str, object]]:
                 gamma=0.96,
                 seed=seed,
                 name="A8_equivariant_slot",
+            ),
+        ),
+        (
+            "A9",
+            DeltaWorldTransformerAgent(
+                slot_parser=seq_obs_to_slots,
+                rel_edges=seq_slot_edges(),
+                g_dim=5,
+                x_dim=5,
+                c_dim=5,
+                p_dim=4,
+                gamma=0.96,
+                scale="tiny",
+                seed=seed,
+                name="A9_delta_world",
             ),
         ),
     ]
@@ -222,7 +238,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A4", "A5", "A6", "A7", "A8"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A4", "A5", "A6", "A7", "A8", "A9"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     jobs = [(t, args.cycles, args.eps_per_world, args.eval_eps, args.seed) for t in tags]
 

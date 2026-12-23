@@ -20,6 +20,7 @@ from ruleshift.eval_suite import FourExamReport, run_four_exams
 from ruleshift.models import (
     CausalDeltaValueAgent,
     CausalImaginationV2Agent,
+    DeltaWorldTransformerAgent,
     DualFastLatentCDVAgent,
     EntityTripleFastCDVAgent,
     EquivariantSlotCDVAgent,
@@ -105,6 +106,24 @@ def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
                 name="A8_equivariant_slot",
             ),
         ),
+        (
+            "A9",
+            DeltaWorldTransformerAgent(
+                action_dim=ACTION_TOKEN_DIM,
+                action_encoder=extract_option_token,
+                slot_parser=card_obs_to_slots,
+                rel_edges=card_slot_edges(),
+                g_dim=16,
+                x_dim=11,
+                c_dim=0,
+                p_dim=3,
+                gamma=0.99,
+                lr=1.5e-3,
+                scale="tiny",
+                seed=seed,
+                name="A9_delta_world",
+            ),
+        ),
     ]
 
 
@@ -169,7 +188,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="", help="Optional path to dump JSON results")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4", "A5", "A6", "A8"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4", "A5", "A6", "A8", "A9"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     print(
         f"=== RuleShift-Card Head-to-Head Benchmark ({len(tags)} models) ===\n"

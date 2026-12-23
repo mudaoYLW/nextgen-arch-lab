@@ -6,6 +6,14 @@ from ruleshift.models.causal_delta_value import (
     SlowInvariantValue,
 )
 from ruleshift.models.causal_imagination_v2 import CanonicalValueNet, CausalImaginationV2Agent
+from ruleshift.models.delta_world_transformer import (
+    ContinuousActionRebinder,
+    DeltaWorldConfig,
+    DeltaWorldNet,
+    DeltaWorldTransformerAgent,
+    EpisodicAttentionMemory,
+    KalmanDeltaMemory,
+)
 from ruleshift.models.dual_fast_cdv import AsymmetricDualFastNet, DualFastLatentCDVAgent
 from ruleshift.models.entity_triple_fast_cdv import (
     EntityTripleFastCDVAgent,
@@ -46,8 +54,13 @@ __all__ = [
     "CanonicalValueNet",
     "CausalDeltaValueAgent",
     "CausalImaginationV2Agent",
+    "ContinuousActionRebinder",
+    "DeltaWorldConfig",
+    "DeltaWorldNet",
+    "DeltaWorldTransformerAgent",
     "DualFastLatentCDVAgent",
     "EntityTripleFastCDVAgent",
+    "EpisodicAttentionMemory",
     "EquivariantEntityCDVAgent",
     "EquivariantEntityWorldNet",
     "EquivariantSlotCDVAgent",
@@ -59,6 +72,7 @@ __all__ = [
     "GatedDeltaNetNetwork",
     "GatedEntityBlock",
     "GatedTripleFastCDVAgent",
+    "KalmanDeltaMemory",
     "LatentActorCritic",
     "LatentCDVAgent",
     "LatentCDVNetwork",
