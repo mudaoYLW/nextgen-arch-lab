@@ -62,7 +62,8 @@ uv run python scripts/calibrate_sandbox.py
 > - 原创架构 `A1 / A2` 突破与消融审计：[docs/02_cdv_net_breakthrough.md](docs/02_cdv_net_breakthrough.md)
 > - 100% 潜空间通用架构 `A3 (Latent-CDV)` 3 种子验证：[docs/03_latent_cdv_generalization.md](docs/03_latent_cdv_generalization.md)
 > - 跨领域盲测（非卡牌 5×5 空间物理 `RuleShift-Grid`）与 `A4.2 (Dual-Fast Latent-CDV)`：[docs/04_cross_domain_dual_fast.md](docs/04_cross_domain_dual_fast.md)
-> - **跨领域全能突破 `A5.1 (Gated Triple-Fast Latent-CDV)` 3 种子与消融实证**：[docs/05_a5_gated_triple_fast.md](docs/05_a5_gated_triple_fast.md)
+> - 跨领域全能突破 `A5.1 (Gated Triple-Fast Latent-CDV)` 3 种子与消融实证：[docs/05_a5_gated_triple_fast.md](docs/05_a5_gated_triple_fast.md)
+> - **可插拔实体 Transformer 底座 `A6 (Entity-Transformer + TripleFastCDVBlock)` 打穿 `lava_swap` 并接入 `spire-rl-lab` Lv.7**：[docs/06_a6_entity_triple_fast.md](docs/06_a6_entity_triple_fast.md)
 
 ### 领域一：`RuleShift-Card`（12 卡多回合战斗）
 
@@ -80,13 +81,14 @@ uv run python scripts/calibrate_sandbox.py
 | `A2 (d=2)` | **`CDV-Net v2` 整回合快推演**（`s42 / s123`） | 18,297 | **76.0%** | **77.0%** | **80.5%** | **80.5%** | **90–98%** | **86.0%** | 单局破 `76%`、10 局破 `80.5%`，`thor=76% / mirr=86%` 追平反超 Oracle |
 | `A3.2` | `Latent-CDV` 100% 潜空间（3 种子，含过回合 2 步） | 18,505 | 55.7% | 67.2% | 65.7% | 67.7% | 74% | 65.6% | 零 `deltas`、零搜索，但仍含卡牌 2 步过回合先验 |
 | `A4.2` | `Dual-Fast Latent-CDV`（3 种子，纯 1 步） | 22,435 | 32.2% | 54.2% | 54.7% | 48.5% | 75→67% | 43.3% | 首次跨领域统一，但无门控导致 `ep25` 漂移 |
-| **`A5.1`** | **`Gated Triple-Fast Latent-CDV`**（3 种子，**零卡牌定制**） | **24,021** | **🔥 55.5%** | **🔥 68.2%** | **🔥 66.2% ± 3.6%** | **🔥 68.3% ± 3.4%** | **🔥 75→82%** | **🔥 71.5%** | **零搜索新纪录！零过回合硬编码反超 `A3.2`（方差降 3.3×），`s777` 单局破 `67% / E4=82%`** |
+| **`A5.1`** | **`Gated Triple-Fast Latent-CDV`**（3 种子，MLP 底座） | **24,021** | **🔥 55.5%** | **🔥 68.2%** | **🔥 66.2% ± 3.6%** | **🔥 68.3% ± 3.4%** | **75→82%** | **🔥 71.5%** | **零搜索单卡最强！反超 `A3.2` 且方差降 3.3×** |
+| **`A6`** | **`Entity-Transformer + TripleFastCDVBlock`**（3 种子，**变长实体底座**） | **24,529** | **46.5%** | **57.2%** | **🔥 63.3% ± 4.5%** | **🔥 63.8% ± 4.5%** | **🔥 87→90%** | **🔥 68.9%** | **`W0=90.0%` 零遗忘新高！`iron=82% / mirr=68%`，可直接扩展至 1M 杀戮尖塔 2** |
 
 ### 领域二：`RuleShift-Grid`（完全非卡牌的 5×5 空间物理盲测）
 
 > **标定参考**（`1,800 局` 同预算预训练，无卡牌/无回合结束概念）：4 个严格未见物理世界（`inverted_axes` 操控全反转 / `rotated_90` 顺时针 90° 旋转 / `lava_swap` 毒地与补给互换 / `diagonal_shear` 对角线剪切）上，Random `6.5%`，Static-Std `21.6%`，BFS Oracle **`100.0%`**。运行命令：`uv run python scripts/run_grid_benchmark.py`。
 
-| 架构编号 | 模型 / 核心机制 | 参数量 | E1@1 | E1@5 | **E1@10** | **E1@25** | `inv` (反操) | `rot` (90°旋) | `lav` (毒换) | `dia` (斜切) | `W0` 零遗忘 | **E4 (50% 滑步噪)** |
+| 架构编号 | 模型 / 核心机制 | 参数量 | E1@1 | E1@5 | **E1@10** | **E1@25** | `inv` (反操) | `rot` (90°旋) | **`lav` (毒换)** | `dia` (斜切) | `W0` 零遗忘 | **E4 (50% 滑步噪)** |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `B0` | `PurePPOAgent` | 19,942 | 19.0% | 17.5% | 18.0% | 19.0% | **0%** | **0%** | 40% | 32% | 48→34% | 12.7% |
 | `B1` | `FastSlowLoRAAgent` | 21,595 | 8.5% | 6.0% | 2.5% | 5.0% | **0%** | **0%** | 0% | 10% | 30→56% | 7.3% |
@@ -95,6 +97,8 @@ uv run python scripts/calibrate_sandbox.py
 | `B4` | `TTTWorldModelAgent`（含 `deltas`） | 19,491 | 14.5% | 13.0% | 13.5% | 13.5% | **0%** | 8% | 22% | 24% | 40→44% | 6.0% |
 | `A3` | `UniversalLatentCDV`（仅输出快权重） | 19,869 | 10.5% | 12.5% | 9.0% | 10.5% | 10% | 4% | 4% | 18% | 14→16% | 5.3% |
 | `A4.2` | `Dual-Fast Latent-CDV`（3 种子，纯 1 步） | 21,907 | 15.7% | 29.3% | 41.2% | 38.3% | 51.3% | 62.7% | 15.3% | 35.3% | 50→59% | 35.8% |
-| **`A5.1`** | **`Gated Triple-Fast Latent-CDV`**（3 种子，**零 `deltas`、零反传**） | **23,433** | **17.8%** | **🔥 34.3%** | **🔥 46.0% ± 4.6%** | **🔥 51.5% ± 4.4%** | **🔥 64.0%** | **🔥 58.0%** | **27.3%** | **34.7%** | **🔥 67→71%** | **🔥 47.1%** |
+| `A5.1` | `Gated Triple-Fast Latent-CDV`（3 种子，MLP） | 23,433 | 17.8% | 34.3% | 46.0% | 51.5% | 64.0% | 58.0% | 27.3% | 34.7% | 67→71% | **🔥 47.1%** |
+| **`A6`** | **`Entity-Transformer + TripleFastCDVBlock`**（3 种子，**零 `deltas`、零反传**） | **23,701** | **🔥 23.7%** | **🔥 47.0%** | **🔥 63.8% ± 6.8%** | **🔥 62.5% ± 4.9%** | **🔥 78.7%** | **🔥 68.7%** | **🔥 68.7%** | **🔥 39.3%** | **🔥 68→75%** | **42.5%** |
+
 
 

@@ -21,12 +21,14 @@ from ruleshift.models import (
     CausalDeltaValueAgent,
     CausalImaginationV2Agent,
     DualFastLatentCDVAgent,
+    EntityTripleFastCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     GatedTripleFastCDVAgent,
     LatentCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
+    card_obs_to_entities,
 )
 from ruleshift.models.latent_cdv import ACTION_TOKEN_DIM, extract_option_token
 from ruleshift.pretrain import meta_pretrain
@@ -66,6 +68,21 @@ def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
                 lr=1.5e-3,
                 seed=seed,
                 name="A5_gated_triple_fast",
+            ),
+        ),
+        (
+            "A6",
+            EntityTripleFastCDVAgent(
+                action_dim=ACTION_TOKEN_DIM,
+                action_encoder=extract_option_token,
+                entity_parser=card_obs_to_entities,
+                global_dim=16,
+                content_in_dim=11,
+                pos_dim=3,
+                gamma=0.99,
+                lr=1.5e-3,
+                seed=seed,
+                name="A6_entity_triple_fast",
             ),
         ),
     ]
@@ -132,7 +149,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="", help="Optional path to dump JSON results")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4", "A5"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3", "A4", "A5", "A6"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     print(
         f"=== RuleShift-Card Head-to-Head Benchmark ({len(tags)} models) ===\n"

@@ -144,3 +144,39 @@ def test_a5_gated_triple_fast_grid_and_card() -> None:
     assert isinstance(out_c.won, bool)
 
 
+def test_a6_entity_triple_fast_grid_and_card() -> None:
+    from ruleshift.env import RuleShiftEnv
+    from ruleshift.models import EntityTripleFastCDVAgent, card_obs_to_entities, grid_obs_to_entities
+    from ruleshift.models.latent_cdv import ACTION_TOKEN_DIM, extract_option_token
+
+    ag_g = EntityTripleFastCDVAgent(entity_parser=grid_obs_to_entities, global_dim=16, content_in_dim=6, pos_dim=3, seed=1)
+    assert ag_g.num_parameters() < 24_606
+    ag_g.set_training_mode(True)
+    env_g = RuleShiftGridEnv(world="standard")
+    for ep in range(6):
+        run_episode(env_g, ag_g, seed=10 + ep, allow_adapt=True)
+    cg = ag_g.clone()
+    out_g = run_episode(RuleShiftGridEnv(world="lava_swap"), cg, seed=201, allow_adapt=True)
+    assert isinstance(out_g.won, bool)
+
+    ag_c = EntityTripleFastCDVAgent(
+        action_dim=ACTION_TOKEN_DIM,
+        action_encoder=extract_option_token,
+        entity_parser=card_obs_to_entities,
+        global_dim=16,
+        content_in_dim=11,
+        pos_dim=3,
+        gamma=0.99,
+        seed=1,
+    )
+    assert ag_c.num_parameters() < 24_606
+    ag_c.set_training_mode(True)
+    env_c = RuleShiftEnv(world="standard", tier=2)
+    for ep in range(4):
+        run_episode(env_c, ag_c, seed=30 + ep, allow_adapt=True)
+    cc = ag_c.clone()
+    out_c = run_episode(RuleShiftEnv(world="mirror_curse", tier=2), cc, seed=88, allow_adapt=True)
+    assert isinstance(out_c.won, bool)
+
+
+

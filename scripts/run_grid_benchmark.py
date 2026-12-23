@@ -29,11 +29,13 @@ from ruleshift.domains import (
 from ruleshift.eval_suite import run_episode
 from ruleshift.models import (
     DualFastLatentCDVAgent,
+    EntityTripleFastCDVAgent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
     GatedTripleFastCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
+    grid_obs_to_entities,
 )
 from ruleshift.models.universal_latent_cdv import UniversalLatentCDVAgent
 
@@ -48,6 +50,17 @@ def build_grid_contenders(seed: int = 42) -> list[tuple[str, object]]:
         ("A3", UniversalLatentCDVAgent(latent_dim=24, hidden_dim=76, nl_basis_dim=24, lr=1.5e-3, seed=seed, name="A3_universal_cdv")),
         ("A4", DualFastLatentCDVAgent(latent_dim=20, hidden_dim=64, nl_basis_dim=24, lr=1.5e-3, seed=seed, name="A4_dual_fast_cdv")),
         ("A5", GatedTripleFastCDVAgent(seed=seed, name="A5_gated_triple_fast")),
+        (
+            "A6",
+            EntityTripleFastCDVAgent(
+                entity_parser=grid_obs_to_entities,
+                global_dim=16,
+                content_in_dim=6,
+                pos_dim=3,
+                seed=seed,
+                name="A6_entity_triple_fast",
+            ),
+        ),
     ]
 
 
@@ -183,7 +196,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A3", "A4", "A5"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A3", "A4", "A5", "A6"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     jobs = [(t, args.cycles, args.eps_per_world, args.eval_eps, args.seed) for t in tags]
 

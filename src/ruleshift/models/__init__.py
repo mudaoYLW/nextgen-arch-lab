@@ -7,6 +7,13 @@ from ruleshift.models.causal_delta_value import (
 )
 from ruleshift.models.causal_imagination_v2 import CanonicalValueNet, CausalImaginationV2Agent
 from ruleshift.models.dual_fast_cdv import AsymmetricDualFastNet, DualFastLatentCDVAgent
+from ruleshift.models.entity_triple_fast_cdv import (
+    EntityTripleFastCDVAgent,
+    GatedEntityBlock,
+    TripleFastCDVBlock,
+    card_obs_to_entities,
+    grid_obs_to_entities,
+)
 from ruleshift.models.fast_slow_lora import FastSlowActorCritic, FastSlowLinear, FastSlowLoRAAgent
 from ruleshift.models.gated_deltanet import GatedDeltaNetAgent, GatedDeltaNetNetwork
 from ruleshift.models.gated_triple_fast_cdv import GatedTripleFastCDVAgent, TripleFastCDVNet
@@ -21,11 +28,13 @@ __all__ = [
     "CausalDeltaValueAgent",
     "CausalImaginationV2Agent",
     "DualFastLatentCDVAgent",
+    "EntityTripleFastCDVAgent",
     "FastSlowActorCritic",
     "FastSlowLinear",
     "FastSlowLoRAAgent",
     "GatedDeltaNetAgent",
     "GatedDeltaNetNetwork",
+    "GatedEntityBlock",
     "GatedTripleFastCDVAgent",
     "LatentActorCritic",
     "LatentCDVAgent",
@@ -36,6 +45,9 @@ __all__ = [
     "TTTWorldModelAgent",
     "TitansMemoryAgent",
     "TitansNetwork",
+    "TripleFastCDVBlock",
     "TripleFastCDVNet",
     "UniversalLatentCDVAgent",
+    "card_obs_to_entities",
+    "grid_obs_to_entities",
 ]
