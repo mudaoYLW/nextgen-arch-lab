@@ -22,6 +22,7 @@ from ruleshift.models import (
     CausalImaginationV2Agent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
+    LatentCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
 )
@@ -38,6 +39,7 @@ def build_contenders(seed: int = 42) -> list[tuple[str, object]]:
         ("B4", TTTWorldModelAgent(hidden_dim=64, latent_dim=16, wm_lr=2e-3, policy_lr=1.5e-3, fast_lr=6e-3, ppo_epochs=3, seed=seed, name="B4_ttt_world_model")),
         ("A1", CausalDeltaValueAgent(phys_hidden=64, value_hidden=96, learned_basis_dim=16, lr=1.5e-3, seed=seed, name="A1_causal_delta_val")),
         ("A2", CausalImaginationV2Agent(phys_hidden=64, value_hidden=96, learned_basis_dim=16, lr=1.5e-3, seed=seed, name="A2_cdv_v2")),
+        ("A3", LatentCDVAgent(latent_dim=24, hidden_dim=72, nl_basis_dim=24, lr=1.5e-3, seed=seed, name="A3_latent_cdv")),
     ]
 
 
@@ -102,7 +104,7 @@ def main() -> None:
     parser.add_argument("--out-json", type=str, default="", help="Optional path to dump JSON results")
     args = parser.parse_args()
 
-    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2"]
+    all_tags = ["B0", "B1", "B2", "B3", "B4", "A1", "A2", "A3"]
     tags = [t.strip() for t in args.only.split(",") if t.strip()] if args.only else all_tags
     print(
         f"=== RuleShift-Card 5-Model Head-to-Head Benchmark ===\n"

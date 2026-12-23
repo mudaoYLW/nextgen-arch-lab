@@ -12,6 +12,7 @@ from ruleshift.models import (
     CausalImaginationV2Agent,
     FastSlowLoRAAgent,
     GatedDeltaNetAgent,
+    LatentCDVAgent,
     TitansMemoryAgent,
     TTTWorldModelAgent,
 )
@@ -28,6 +29,7 @@ from ruleshift.pretrain import meta_pretrain
         lambda: TTTWorldModelAgent(hidden_dim=48, latent_dim=8, train_update_every=2, ppo_epochs=2, seed=1),
         lambda: CausalDeltaValueAgent(phys_hidden=48, value_hidden=64, learned_basis_dim=8, seed=1),
         lambda: CausalImaginationV2Agent(phys_hidden=48, value_hidden=64, learned_basis_dim=8, seed=1),
+        lambda: LatentCDVAgent(latent_dim=16, hidden_dim=48, nl_basis_dim=16, seed=1),
     ],
 )
 def test_agent_pretrain_clone_and_adapt(factory) -> None:
