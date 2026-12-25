@@ -12,12 +12,24 @@ architectures on the REAL Rust Slay the Spire 2 engine (`RsE2EEnv` + `tokens.Tok
                 Surprise-Gated Closed-Form Fast Dynamics + 2-Step Latent Imagination
   - `rcot_a11`: 4-block Recurrent-Depth CoT + A11 JEPA World Model & Fast Dynamics
   - `a12`:      Grand Unification: Recurrent-Depth CoT + GDN Scratchpad + A11 World Model
+  - `a12_lwm`:  Paradigm I: 4L Entity-Transformer + Multi-Step Latent Beam World Model
+  - `a12_tcr`:  Paradigm II: Closed-Loop Think-Critique-Refine Recurrent Entity Trunk
 """
 
 from .a11_world_model import (
     A11PlanOut,
     EntityWorldModelPlanner,
     FastDynamicsMemoryState,
+)
+from .a12_lwm_search import (
+    A12LwmPlanOut,
+    LatentBeamWorldModel,
+)
+from .a12_tcr import (
+    TCRConfig,
+    TCRCritiqueOut,
+    TCRStepSnapshot,
+    ThinkCritiqueRefineTrunk,
 )
 from .model import (
     AUX_TARGET_DIM,
@@ -43,11 +55,13 @@ from .recurrent_cot import (
 
 __all__ = [
     "A11PlanOut",
+    "A12LwmPlanOut",
     "AUX_TARGET_DIM",
     "EntityWorldModelPlanner",
     "FEEDBACK_DIM",
     "FastDynamicsMemoryState",
     "HAS_TRITON",
+    "LatentBeamWorldModel",
     "PHYS_DIM",
     "PHYS_NAMES",
     "RecurrentDepthConfig",
@@ -56,6 +70,10 @@ __all__ = [
     "SpireE2EModel",
     "SpireModelConfig",
     "SpireStepOut",
+    "TCRConfig",
+    "TCRCritiqueOut",
+    "TCRStepSnapshot",
+    "ThinkCritiqueRefineTrunk",
     "build_spire_model",
     "compute_phys_deltas",
     "episodic_bank_readout",

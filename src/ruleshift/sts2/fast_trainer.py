@@ -129,6 +129,11 @@ class FastTrainConfig(TrainConfig):
     rcot_eval_steps: int = 2          # Default thinking depth R during rollout & eval
     rcot_bptt_steps: int = 2          # Truncated BPTT tail loops during Recurrent-CoT training
     track_ema_0999: bool = True       # Also maintain EMA0.999 shadow weights in checkpoints
+    # A12 Level-3 Paradigm I (`a12_lwm`) & Paradigm II (`a12_tcr`) knobs
+    tcr_train_steps: int = 3          # Fixed training thinking depth R for `a12_tcr` (0-KL on-policy!)
+    lwm_unroll_k: int = 4             # Open-loop multi-step world-model unroll horizon for `a12_lwm`
+    lwm_loss_coef: float = 0.5        # Global loss scale on `LatentBeamWorldModel.compute_multistep_losses`
+    tcr_loss_coef: float = 0.5        # Global loss scale on `ThinkCritiqueRefineTrunk.compute_tcr_deep_supervision_losses`
 
 
 def compute_dual_clock_gae_fast(
@@ -648,14 +653,28 @@ def train_spire_arm_l3(
         use_custom_ops=cfg.use_custom_ops,
         rcot_eval_steps=cfg.rcot_eval_steps,
         rcot_bptt_steps=cfg.rcot_bptt_steps,
+        lwm_unroll_k=cfg.lwm_unroll_k,
+        tcr_eval_steps=cfg.tcr_train_steps,
+        tcr_bptt_steps=cfg.tcr_train_steps,
     ).to(dev)
     if init_state_dict is not None:
         model.load_state_dict(_strip_orig_mod(init_state_dict), strict=False)
 
     has_rcot = getattr(model, "rcot_trunk", None) is not None
     has_wm = getattr(model, "wm_planner", None) is not None
+    has_lwm = getattr(model, "lwm_planner", None) is not None
+    has_tcr = getattr(model, "tcr_trunk", None) is not None
+    needs_phys = has_wm or has_lwm or has_tcr
     if has_wm:
         from .a11_world_model import A11PlanOut
+    else:
+        A11PlanOut = None  # type: ignore[assignment]
+    if has_tcr:
+        from .a12_tcr import TCRCritiqueOut, TCRStepSnapshot
+    else:
+        TCRCritiqueOut = None  # type: ignore[assignment]
+        TCRStepSnapshot = None  # type: ignore[assignment]
+    if needs_phys:
         from .phys_obs import (
             PHYS_DIM,
             compute_phys_deltas,
@@ -663,7 +682,6 @@ def train_spire_arm_l3(
             extract_phys_packed,
         )
     else:
-        A11PlanOut = None  # type: ignore[assignment]
         PHYS_DIM = 23
         compute_phys_deltas = None  # type: ignore[assignment]
         extract_phys_dense = None  # type: ignore[assignment]
@@ -734,13 +752,13 @@ def train_spire_arm_l3(
     use_packed_model = packed_mod is not None
     step_has_compute_aux = _forward_step_supports_compute_aux(packed_mod) if use_packed_model else False
 
-    # Compile packed trunk via `packed_model.compile_packed_trunk` (supports static blocks AND RecurrentDepthEntityTrunk!)
+    # Compile packed trunk via `packed_model.compile_packed_trunk` (supports static, RCOT, LWM, and TCR!)
     compiled_blocks = False
     if cfg.use_compile and dev.type == "cuda":
         if use_packed_model:
             if hasattr(packed_mod, "compile_packed_trunk"):
                 packed_mod.compile_packed_trunk(model)
-        elif not has_rcot:
+        elif not has_rcot and not has_tcr:
             for i in range(len(model.blocks)):
                 model.blocks[i] = torch.compile(model.blocks[i], dynamic=True)
             compiled_blocks = True
@@ -758,12 +776,12 @@ def train_spire_arm_l3(
     B0, B1 = g0_e - g0_s, g1_e - g1_s
 
     # Select rollout step runner (lazy-imported so A1 & A2 stay cleanly decoupled):
-    #   1. CudaGraphRolloutRunner (static-trunk non-WM arms on CUDA+bf16)
-    #   2. CompiledPackedRolloutStep (ALL arms incl. RCOT / A11 / RCOT_A11 when fast_scale=0!)
+    #   1. CudaGraphRolloutRunner (static-trunk non-WM/LWM/TCR arms on CUDA+bf16)
+    #   2. CompiledPackedRolloutStep (ALL arms incl. RCOT / A11 / RCOT_A11 / A12_LWM / A12_TCR!)
     #   3. Eager packed_model.forward_step_packed (fallback or rollout fast_scale > 0)
     rollout_runners: list[Any | None] = [None, None]
     rollout_mode = "dense_step"
-    can_use_cuda_graph = (not has_rcot) and (not has_wm)
+    can_use_cuda_graph = (not has_rcot) and (not has_wm) and (not has_lwm) and (not has_tcr)
     can_use_full_compile = (not has_wm) or (cfg.wm_rollout_fast_scale <= 0.0)
     if use_packed_model:
         cg_cls = (
@@ -863,14 +881,14 @@ def train_spire_arm_l3(
     next_vals_gpu = torch.empty((cfg.n_envs,), dtype=torch.float32, device=dev)
     buf_phys_gpu: torch.Tensor | None = (
         torch.empty((cfg.n_envs, cfg.chunk_len, PHYS_DIM), dtype=torch.float32, device=dev)
-        if has_wm
+        if needs_phys
         else None
     )
     next_phys_gpu: torch.Tensor | None = (
-        torch.empty((cfg.n_envs, PHYS_DIM), dtype=torch.float32, device=dev) if has_wm else None
+        torch.empty((cfg.n_envs, PHYS_DIM), dtype=torch.float32, device=dev) if needs_phys else None
     )
     next_h_gpu: torch.Tensor | None = (
-        torch.empty((cfg.n_envs, cfg.dim), dtype=torch.float32, device=dev) if has_wm else None
+        torch.empty((cfg.n_envs, cfg.dim), dtype=torch.float32, device=dev) if needs_phys else None
     )
 
     # Pre-allocate small host rollout buffers ONCE across the entire run
@@ -1032,6 +1050,7 @@ def train_spire_arm_l3(
         time_major: bool = True,
         n_steps: int | None = None,
         bptt_steps: int | None = None,
+        return_all_steps: bool = False,
     ) -> tuple[SpireStepOut, RunMemoryState | None]:
         if use_packed_model:
             kwargs_c: dict[str, Any] = dict(
@@ -1042,6 +1061,8 @@ def train_spire_arm_l3(
                 kwargs_c["n_steps"] = n_steps
             if bptt_steps is not None:
                 kwargs_c["bptt_steps"] = bptt_steps
+            if return_all_steps:
+                kwargs_c["return_all_steps"] = True
             return packed_mod.forward_chunk_packed(
                 model,
                 batch_dev,
@@ -1064,6 +1085,7 @@ def train_spire_arm_l3(
             time_major=time_major,
             n_steps=n_steps,
             bptt_steps=bptt_steps,
+            return_all_steps=return_all_steps,
         )
 
     def _save_latest(it_cur: int, ev_rec: dict[str, Any] | None) -> None:
@@ -1164,14 +1186,17 @@ def train_spire_arm_l3(
                 if ema_model_999 is not None:
                     ema_model_999.set_fast_scale(1.0)
 
-            # Sample recurrent thinking depth ONCE per iteration so rollout, bootstrap,
+            # Fix thinking / lookahead depth ONCE per iteration so rollout, bootstrap,
             # deferred value, and all PPO minibatches use the exact same depth R (100% on-policy
             # PPO ratio=1.0 / KL=0.0 before updates, no depth-mismatch KL spikes!).
-            iter_n_steps: int | None = (
-                model.rcot_trunk.sample_train_steps()
-                if has_rcot and model.rcot_trunk is not None
-                else None
-            )
+            if has_rcot and model.rcot_trunk is not None:
+                iter_n_steps: int | None = model.rcot_trunk.sample_train_steps()
+            elif has_lwm:
+                iter_n_steps = 1
+            elif has_tcr:
+                iter_n_steps = int(cfg.tcr_train_steps)
+            else:
+                iter_n_steps = None
 
             # ── 1. Double-Buffered Async Ping-Pong Rollout ──
             t_r0 = time.perf_counter()
@@ -1203,7 +1228,7 @@ def train_spire_arm_l3(
 
                 runner = rollout_runners[g]
                 if runner is not None:
-                    if has_wm and buf_phys_gpu is not None:
+                    if needs_phys and buf_phys_gpu is not None:
                         if use_packed_model and extract_phys_packed is not None:
                             cur_phys_r = extract_phys_packed(batch_dev)
                         elif (not use_packed_model) and extract_phys_dense is not None:
@@ -1212,7 +1237,7 @@ def train_spire_arm_l3(
                             cur_phys_r = None
                         if cur_phys_r is not None:
                             buf_phys_gpu[s_g:e_g, t_step] = cur_phys_r
-                    if has_rcot:
+                    if has_rcot or has_lwm or has_tcr:
                         act_t, logp_t, val_t, new_m = runner.step_and_sample(
                             batch_dev, fb_t, rst_t, mem_g[g], n_steps=iter_n_steps
                         )
@@ -1230,7 +1255,7 @@ def train_spire_arm_l3(
                         buf_vals_gpu[s_g:e_g, t_step] = val_t
                 else:
                     cur_phys_g: torch.Tensor | None = None
-                    if has_wm and buf_phys_gpu is not None:
+                    if needs_phys and buf_phys_gpu is not None:
                         if use_packed_model and extract_phys_packed is not None:
                             cur_phys_g = extract_phys_packed(batch_dev)
                         elif (not use_packed_model) and extract_phys_dense is not None:
@@ -1308,7 +1333,7 @@ def train_spire_arm_l3(
                 staged[g] = None
                 bm = mem_g[g].clone() if mem_g[g] is not None else None
                 b_phys: torch.Tensor | None = None
-                if has_wm and next_phys_gpu is not None:
+                if needs_phys and next_phys_gpu is not None:
                     if use_packed_model and extract_phys_packed is not None:
                         b_phys = extract_phys_packed(batch_b)
                     elif (not use_packed_model) and extract_phys_dense is not None:
@@ -1330,7 +1355,7 @@ def train_spire_arm_l3(
                         obs_phys=b_phys,
                     )
                 next_vals_gpu[s_g:e_g] = out_b.value
-                if has_wm and next_h_gpu is not None:
+                if needs_phys and next_h_gpu is not None:
                     h_b = out_b.h_state_aug if out_b.h_state_aug is not None else out_b.h_state_raw
                     next_h_gpu[s_g:e_g] = h_b.detach()
                 if count_as_rollout_gpu:
@@ -1383,8 +1408,8 @@ def train_spire_arm_l3(
             cm_gpu = _up_rollout_arr(buf_combat, "cm_all")
             aux_tgt_gpu = _up_rollout_arr(buf_aux_tgt, "aux_all")
             ncls_gpu = _up_rollout_arr(buf_ncls, "ncls_all", dtype=torch.float32)
-            rews_gpu = _up_rollout_arr(buf_rews, "rews_all") if has_wm else None
-            dones_gpu = _up_rollout_arr(buf_dones, "dones_all") if has_wm else None
+            rews_gpu = _up_rollout_arr(buf_rews, "rews_all") if needs_phys else None
+            dones_gpu = _up_rollout_arr(buf_dones, "dones_all") if needs_phys else None
             t_h2d_s += time.perf_counter() - t_h0
 
             # Partition each half-group into contiguous `minibatch_envs` slices (shuffled ONCE)
@@ -1553,6 +1578,18 @@ def train_spire_arm_l3(
             stat_wm_r2: list[float] = []
             stat_wm_cos: list[float] = []
             stat_wm_vmae: list[float] = []
+            stat_lwm_loss: list[float] = []
+            stat_lwm_r2_1: list[float] = []
+            stat_lwm_r2_4: list[float] = []
+            stat_lwm_cos4: list[float] = []
+            stat_lwm_end: list[float] = []
+            stat_lwm_qm: list[float] = []
+            stat_tcr_loss: list[float] = []
+            stat_tcr_r2_1: list[float] = []
+            stat_tcr_r2_f: list[float] = []
+            stat_tcr_vg: list[float] = []
+            stat_tcr_dr: list[float] = []
+            stat_tcr_cos: list[float] = []
 
             if not cached_mbs and not use_async_mb:
                 for m_idx in range(len(mb_specs)):
@@ -1572,7 +1609,9 @@ def train_spire_arm_l3(
                 torch.Tensor,
                 torch.Tensor | None,
                 torch.Tensor | None,
-                tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None,
+                tuple[torch.Tensor, ...] | None,
+                tuple[torch.Tensor, ...] | None,
+                tuple[torch.Tensor, ...] | None,
             ]:
                 B_mb = glob_e - glob_s
                 act_mb = buf_actions_gpu[glob_s:glob_e]
@@ -1596,7 +1635,12 @@ def train_spire_arm_l3(
                         rst_mb,
                         init_mb,
                         n_steps=iter_n_steps,
-                        bptt_steps=(cfg.rcot_bptt_steps if has_rcot else None),
+                        bptt_steps=(
+                            cfg.rcot_bptt_steps
+                            if has_rcot
+                            else (cfg.tcr_train_steps if has_tcr else None)
+                        ),
+                        return_all_steps=has_tcr,
                     )
 
                 # PPO loss strictly in fp32 (transpose time-major [L, B_mb, ...] -> [B_mb, L, ...])
@@ -1652,8 +1696,24 @@ def train_spire_arm_l3(
                 else:
                     aux_epi_loss = torch.zeros((), dtype=torch.float32, device=dev)
 
+                def _extract_mb_opt_kind() -> tuple[torch.Tensor, torch.Tensor]:
+                    if use_packed_model:
+                        ek_p = model.kind(gpu_mb.cls_kind)
+                        ek_flat = packed_mod._scatter_packed_opts(
+                            ek_p, gpu_mb.cls_dst, gpu_mb.n_real, gpu_mb.n_opt, fill_value=0.0
+                        )
+                        om_flat = gpu_mb.opt_mask
+                    else:
+                        ek_flat = model.kind(gpu_mb.cls_kind)
+                        om_flat = gpu_mb.opt_mask
+                    om_seq = om_flat.view(L, B_mb, A_pad).transpose(0, 1).contiguous()
+                    ek_seq = ek_flat.view(L, B_mb, A_pad, cfg.dim).transpose(0, 1).contiguous()
+                    return om_seq, ek_seq
+
                 wm_term = torch.zeros((), dtype=torch.float32, device=dev)
-                wm_stats_t: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None = None
+                wm_stats_t: tuple[torch.Tensor, ...] | None = None
+                lwm_stats_t: tuple[torch.Tensor, ...] | None = None
+                tcr_stats_t: tuple[torch.Tensor, ...] | None = None
                 if (
                     has_wm
                     and model.wm_planner is not None
@@ -1707,6 +1767,137 @@ def train_spire_arm_l3(
                         wm_d["dz_cos"].detach(),
                         wm_d["v_imag_mae"].detach(),
                     )
+                elif (
+                    has_lwm
+                    and model.lwm_planner is not None
+                    and buf_phys_gpu is not None
+                    and next_phys_gpu is not None
+                    and next_h_gpu is not None
+                    and rews_gpu is not None
+                    and dones_gpu is not None
+                ):
+                    opt_mask_seq, e_kind_seq = _extract_mb_opt_kind()
+                    h_aug_flat = (
+                        out_mb.h_state_aug if out_mb.h_state_aug is not None else out_mb.h_state_raw
+                    )
+                    h_seq = h_aug_flat.view(L, B_mb, cfg.dim).transpose(0, 1).contiguous()
+                    h_opts_seq = (
+                        out_mb.h_opts_raw.view(L, B_mb, A_pad, cfg.dim).transpose(0, 1).contiguous()
+                    )
+                    v_c_sg = out_mb.v_combat.detach().view(L, B_mb).transpose(0, 1).contiguous()
+                    v_r_sg = out_mb.v_run.detach().view(L, B_mb).transpose(0, 1).contiguous()
+                    lb_src = out_mb.logits_base if out_mb.logits_base is not None else out_mb.logits
+                    logits_base_seq = (
+                        lb_src.detach().view(L, B_mb, A_pad).transpose(0, 1).contiguous()
+                    )
+                    lwm_d = model.lwm_planner.compute_multistep_losses(
+                        h_seq,
+                        h_opts_seq,
+                        e_kind_seq,
+                        opt_mask_seq,
+                        cm_mb,
+                        act_mb,
+                        buf_phys_gpu[glob_s:glob_e],
+                        next_phys_gpu[glob_s:glob_e],
+                        next_h_gpu[glob_s:glob_e],
+                        rews_gpu[glob_s:glob_e],
+                        dones_gpu[glob_s:glob_e],
+                        v_c_sg,
+                        v_r_sg,
+                        ret_mb,
+                        logits_base_seq,
+                        unroll_k=cfg.lwm_unroll_k,
+                    )
+                    wm_term = float(cfg.lwm_loss_coef) * lwm_d["loss_total"]
+                    lwm_stats_t = (
+                        lwm_d["loss_total"].detach(),
+                        lwm_d["dp_r2_k1"].detach(),
+                        lwm_d["dp_r2_k4"].detach(),
+                        lwm_d["dz_cos_k4"].detach(),
+                        lwm_d["end_acc"].detach(),
+                        lwm_d["q_cal_mae"].detach(),
+                    )
+                elif (
+                    has_tcr
+                    and model.tcr_trunk is not None
+                    and out_mb.tcr_snapshots is not None
+                    and buf_phys_gpu is not None
+                    and next_phys_gpu is not None
+                    and next_h_gpu is not None
+                    and rews_gpu is not None
+                    and dones_gpu is not None
+                    and compute_phys_deltas is not None
+                    and TCRCritiqueOut is not None
+                    and TCRStepSnapshot is not None
+                ):
+                    opt_mask_seq, e_kind_seq = _extract_mb_opt_kind()
+                    delta_phys, tcr_valid = compute_phys_deltas(
+                        buf_phys_gpu[glob_s:glob_e],
+                        next_phys_gpu[glob_s:glob_e],
+                        dones_gpu[glob_s:glob_e],
+                    )
+                    h_aug_flat = (
+                        out_mb.h_state_aug if out_mb.h_state_aug is not None else out_mb.h_state_raw
+                    )
+                    h_cur_sg = h_aug_flat.detach().view(L, B_mb, cfg.dim).transpose(0, 1).contiguous()
+                    h_next_sg = torch.cat(
+                        [h_cur_sg[:, 1:, :], next_h_gpu[glob_s:glob_e, None, :].detach()], dim=1
+                    )
+                    v_c_sg = out_mb.v_combat.detach().view(L, B_mb).transpose(0, 1).contiguous()
+                    v_r_sg = out_mb.v_run.detach().view(L, B_mb).transpose(0, 1).contiguous()
+
+                    snaps_bl: list[Any] = []
+                    step_logits_bl: list[torch.Tensor] = []
+                    for snap in out_mb.tcr_snapshots:
+                        hs_bl = snap.h_state.view(L, B_mb, cfg.dim).transpose(0, 1).contiguous()
+                        ho_bl = (
+                            snap.h_opts.view(L, B_mb, A_pad, cfg.dim).transpose(0, 1).contiguous()
+                        )
+                        crit_bl = TCRCritiqueOut(
+                            *(
+                                t.view(L, B_mb, *t.shape[1:]).transpose(0, 1).contiguous()
+                                for t in snap.critique
+                            )
+                        )
+                        snaps_bl.append(
+                            TCRStepSnapshot(
+                                h_state=hs_bl,
+                                h_opts=ho_bl,
+                                critique=crit_bl,
+                                step_delta_norm=snap.step_delta_norm,
+                            )
+                        )
+                        base_lg_r = model._policy_head_logits(
+                            hs_bl, ho_bl, e_kind_seq, opt_mask_seq, cm_mb, mask_invalid=False
+                        )
+                        step_lg_r = (base_lg_r.float() + crit_bl.plan_bonus.float()).masked_fill(
+                            ~opt_mask_seq, float("-inf")
+                        )
+                        step_logits_bl.append(step_lg_r)
+
+                    tcr_d = model.tcr_trunk.compute_tcr_deep_supervision_losses(
+                        snaps_bl,
+                        act_mb,
+                        delta_phys,
+                        tcr_valid,
+                        rews_gpu[glob_s:glob_e],
+                        v_c_sg,
+                        v_r_sg,
+                        is_combat=cm_mb,
+                        h_cur_ema=h_cur_sg,
+                        h_next_ema=h_next_sg,
+                        step_logits=step_logits_bl,
+                        opt_mask=opt_mask_seq,
+                    )
+                    wm_term = float(cfg.tcr_loss_coef) * tcr_d["loss_total"]
+                    tcr_stats_t = (
+                        tcr_d["loss_total"].detach(),
+                        tcr_d["dp_r2_r1"].detach(),
+                        tcr_d["dp_r2_final"].detach(),
+                        tcr_d["v_refine_gain"].detach(),
+                        tcr_d["delta_ratio"].detach(),
+                        tcr_d["dz_cos_final"].detach(),
+                    )
 
                 if is_v_warm:
                     loss = v_loss_weighted + aux_w_cur * aux_loss + aux_epi_cur * aux_epi_loss + wm_term
@@ -1741,6 +1932,8 @@ def train_spire_arm_l3(
                         ec_t,
                         eo_t,
                         wm_stats_t,
+                        lwm_stats_t,
+                        tcr_stats_t,
                     )
 
             for ep in range(cfg.ppo_epochs):
@@ -1755,6 +1948,59 @@ def train_spire_arm_l3(
                 ep_wm_r2_t: list[torch.Tensor] = []
                 ep_wm_cos_t: list[torch.Tensor] = []
                 ep_wm_vmae_t: list[torch.Tensor] = []
+                ep_lwm_loss_t: list[torch.Tensor] = []
+                ep_lwm_r2_1_t: list[torch.Tensor] = []
+                ep_lwm_r2_4_t: list[torch.Tensor] = []
+                ep_lwm_cos4_t: list[torch.Tensor] = []
+                ep_lwm_end_t: list[torch.Tensor] = []
+                ep_lwm_qm_t: list[torch.Tensor] = []
+                ep_tcr_loss_t: list[torch.Tensor] = []
+                ep_tcr_r2_1_t: list[torch.Tensor] = []
+                ep_tcr_r2_f_t: list[torch.Tensor] = []
+                ep_tcr_vg_t: list[torch.Tensor] = []
+                ep_tcr_dr_t: list[torch.Tensor] = []
+                ep_tcr_cos_t: list[torch.Tensor] = []
+
+                def _accum_mb_stats(
+                    pi_t: torch.Tensor,
+                    v_t: torch.Tensor,
+                    ax_t: torch.Tensor,
+                    ae_t: torch.Tensor,
+                    kl_t: torch.Tensor,
+                    ec_t: torch.Tensor | None,
+                    eo_t: torch.Tensor | None,
+                    wm_t: tuple[torch.Tensor, ...] | None,
+                    lwm_t: tuple[torch.Tensor, ...] | None,
+                    tcr_t: tuple[torch.Tensor, ...] | None,
+                ) -> None:
+                    ep_pi_t.append(pi_t)
+                    ep_v_t.append(v_t)
+                    ep_aux_t.append(ax_t)
+                    ep_epi_t.append(ae_t)
+                    ep_kl_t.append(kl_t)
+                    if ec_t is not None:
+                        ep_ec_t.append(ec_t)
+                    if eo_t is not None:
+                        ep_eo_t.append(eo_t)
+                    if wm_t is not None:
+                        ep_wm_loss_t.append(wm_t[0])
+                        ep_wm_r2_t.append(wm_t[1])
+                        ep_wm_cos_t.append(wm_t[2])
+                        ep_wm_vmae_t.append(wm_t[3])
+                    if lwm_t is not None:
+                        ep_lwm_loss_t.append(lwm_t[0])
+                        ep_lwm_r2_1_t.append(lwm_t[1])
+                        ep_lwm_r2_4_t.append(lwm_t[2])
+                        ep_lwm_cos4_t.append(lwm_t[3])
+                        ep_lwm_end_t.append(lwm_t[4])
+                        ep_lwm_qm_t.append(lwm_t[5])
+                    if tcr_t is not None:
+                        ep_tcr_loss_t.append(tcr_t[0])
+                        ep_tcr_r2_1_t.append(tcr_t[1])
+                        ep_tcr_r2_f_t.append(tcr_t[2])
+                        ep_tcr_vg_t.append(tcr_t[3])
+                        ep_tcr_dr_t.append(tcr_t[4])
+                        ep_tcr_cos_t.append(tcr_t[5])
 
                 if ep == 0 and use_async_mb and len(cached_mbs) == 0 and len(mb_specs) > 0:
                     # Overlap CPU stitch + copy_stream H2D of minibatch m+1 with GPU backward of m!
@@ -1769,23 +2015,7 @@ def train_spire_arm_l3(
                             _record_stream_batch(g_mb, cur_stream)
                         cached_mbs.append((gs, ge, g_mb, i_mb))
 
-                        pi_t, v_t, ax_t, ae_t, kl_t, ec_t, eo_t, wm_t = _run_ppo_minibatch(
-                            gs, ge, g_mb, i_mb
-                        )
-                        ep_pi_t.append(pi_t)
-                        ep_v_t.append(v_t)
-                        ep_aux_t.append(ax_t)
-                        ep_epi_t.append(ae_t)
-                        ep_kl_t.append(kl_t)
-                        if ec_t is not None:
-                            ep_ec_t.append(ec_t)
-                        if eo_t is not None:
-                            ep_eo_t.append(eo_t)
-                        if wm_t is not None:
-                            ep_wm_loss_t.append(wm_t[0])
-                            ep_wm_r2_t.append(wm_t[1])
-                            ep_wm_cos_t.append(wm_t[2])
-                            ep_wm_vmae_t.append(wm_t[3])
+                        _accum_mb_stats(*_run_ppo_minibatch(gs, ge, g_mb, i_mb))
 
                         if m_idx + 1 < len(mb_specs):
                             t_pr0 = time.perf_counter()
@@ -1795,23 +2025,7 @@ def train_spire_arm_l3(
                 else:
                     t_p0 = time.perf_counter()
                     for gs, ge, g_mb, i_mb in cached_mbs:
-                        pi_t, v_t, ax_t, ae_t, kl_t, ec_t, eo_t, wm_t = _run_ppo_minibatch(
-                            gs, ge, g_mb, i_mb
-                        )
-                        ep_pi_t.append(pi_t)
-                        ep_v_t.append(v_t)
-                        ep_aux_t.append(ax_t)
-                        ep_epi_t.append(ae_t)
-                        ep_kl_t.append(kl_t)
-                        if ec_t is not None:
-                            ep_ec_t.append(ec_t)
-                        if eo_t is not None:
-                            ep_eo_t.append(eo_t)
-                        if wm_t is not None:
-                            ep_wm_loss_t.append(wm_t[0])
-                            ep_wm_r2_t.append(wm_t[1])
-                            ep_wm_cos_t.append(wm_t[2])
-                            ep_wm_vmae_t.append(wm_t[3])
+                        _accum_mb_stats(*_run_ppo_minibatch(gs, ge, g_mb, i_mb))
                     t_ppo_s += time.perf_counter() - t_p0
 
                 # Single batched sync at end of epoch (zero mid-epoch stalls!)
@@ -1832,6 +2046,20 @@ def train_spire_arm_l3(
                         stat_wm_r2.extend(torch.stack(ep_wm_r2_t).cpu().tolist())
                         stat_wm_cos.extend(torch.stack(ep_wm_cos_t).cpu().tolist())
                         stat_wm_vmae.extend(torch.stack(ep_wm_vmae_t).cpu().tolist())
+                    if ep_lwm_loss_t:
+                        stat_lwm_loss.extend(torch.stack(ep_lwm_loss_t).cpu().tolist())
+                        stat_lwm_r2_1.extend(torch.stack(ep_lwm_r2_1_t).cpu().tolist())
+                        stat_lwm_r2_4.extend(torch.stack(ep_lwm_r2_4_t).cpu().tolist())
+                        stat_lwm_cos4.extend(torch.stack(ep_lwm_cos4_t).cpu().tolist())
+                        stat_lwm_end.extend(torch.stack(ep_lwm_end_t).cpu().tolist())
+                        stat_lwm_qm.extend(torch.stack(ep_lwm_qm_t).cpu().tolist())
+                    if ep_tcr_loss_t:
+                        stat_tcr_loss.extend(torch.stack(ep_tcr_loss_t).cpu().tolist())
+                        stat_tcr_r2_1.extend(torch.stack(ep_tcr_r2_1_t).cpu().tolist())
+                        stat_tcr_r2_f.extend(torch.stack(ep_tcr_r2_f_t).cpu().tolist())
+                        stat_tcr_vg.extend(torch.stack(ep_tcr_vg_t).cpu().tolist())
+                        stat_tcr_dr.extend(torch.stack(ep_tcr_dr_t).cpu().tolist())
+                        stat_tcr_cos.extend(torch.stack(ep_tcr_cos_t).cpu().tolist())
                 else:
                     ep_kls = []
                 t_ppo_s += time.perf_counter() - t_p_sync
@@ -1906,6 +2134,36 @@ def train_spire_arm_l3(
                     wm_str = (
                         f" wm[L={row_log['wm_loss']:.3f} r2={row_log['wm_dp_r2']:.2f} "
                         f"cos={row_log['wm_dz_cos']:.2f} ps={ps_val:.2f}]"
+                    )
+                elif stat_lwm_loss and model.lwm_planner is not None:
+                    row_log["lwm_loss"] = round(float(np.mean(stat_lwm_loss)), 5)
+                    row_log["lwm_dp_r2_k1"] = round(float(np.mean(stat_lwm_r2_1)), 4)
+                    row_log["lwm_dp_r2_k4"] = round(float(np.mean(stat_lwm_r2_4)), 4)
+                    row_log["lwm_dz_cos_k4"] = round(float(np.mean(stat_lwm_cos4)), 4)
+                    row_log["lwm_end_acc"] = round(float(np.mean(stat_lwm_end)), 4)
+                    row_log["lwm_q_cal_mae"] = round(float(np.mean(stat_lwm_qm)), 5)
+                    ps_val = float(model.lwm_planner.eff_plan_scale().detach().item())
+                    row_log["plan_scale"] = round(ps_val, 4)
+                    wm_str = (
+                        f" lwm[L={row_log['lwm_loss']:.3f} r2_1={row_log['lwm_dp_r2_k1']:.2f} "
+                        f"r2_4={row_log['lwm_dp_r2_k4']:.2f} cos4={row_log['lwm_dz_cos_k4']:.2f} "
+                        f"end={row_log['lwm_end_acc']:.2f} qm={row_log['lwm_q_cal_mae']:.3f} "
+                        f"ps={ps_val:.2f}]"
+                    )
+                elif stat_tcr_loss and model.tcr_trunk is not None:
+                    row_log["tcr_loss"] = round(float(np.mean(stat_tcr_loss)), 5)
+                    row_log["tcr_dp_r2_r1"] = round(float(np.mean(stat_tcr_r2_1)), 4)
+                    row_log["tcr_dp_r2_final"] = round(float(np.mean(stat_tcr_r2_f)), 4)
+                    row_log["tcr_v_refine_gain"] = round(float(np.mean(stat_tcr_vg)), 5)
+                    row_log["tcr_delta_ratio"] = round(float(np.mean(stat_tcr_dr)), 4)
+                    row_log["tcr_dz_cos_final"] = round(float(np.mean(stat_tcr_cos)), 4)
+                    ps_val = float(2.0 * math.tanh(0.5 * float(model.tcr_trunk.plan_scale.item())))
+                    row_log["plan_scale"] = round(ps_val, 4)
+                    wm_str = (
+                        f" tcr[L={row_log['tcr_loss']:.3f} r2_1={row_log['tcr_dp_r2_r1']:.2f} "
+                        f"r2_f={row_log['tcr_dp_r2_final']:.2f} vg={row_log['tcr_v_refine_gain']:+.3f} "
+                        f"dr={row_log['tcr_delta_ratio']:.2f} cos={row_log['tcr_dz_cos_final']:.2f} "
+                        f"ps={ps_val:.2f}]"
                     )
                 history.append(row_log)
                 print(
@@ -2098,11 +2356,18 @@ def train_spire_arm_l3(
     return model, ema_model, summary
 
 
+train_fast_spire_arm = train_spire_arm_l3
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="L2/L3 Fast Packed Trainer for A10-SpireNet")
+    ap = argparse.ArgumentParser(description="L2/L3 Fast Packed Trainer for A10/A11/A12-SpireNet")
     ap.add_argument("--mode", choices=["bench", "longrun"], required=True)
     ap.add_argument("--backend", choices=["auto", "rust", "shm"], default="auto")
-    ap.add_argument("--arms", default="a10")
+    ap.add_argument(
+        "--arms",
+        default="a10",
+        help="Comma-separated arms: base,lv6,gdn,a10,rcot,gdn_rcot,a11,rcot_a11,a12,a12_lwm,a12_tcr",
+    )
     ap.add_argument("--preset", choices=["1m", "2m"], default="1m")
     ap.add_argument("--character", default="Ironclad")
     ap.add_argument("--ascension", type=int, default=0)
@@ -2154,6 +2419,10 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     ap.add_argument("--wm-rollout-fast-scale", type=float, default=0.0)
     ap.add_argument("--rcot-eval-steps", type=int, default=2)
     ap.add_argument("--rcot-bptt-steps", type=int, default=2)
+    ap.add_argument("--tcr-train-steps", type=int, default=3)
+    ap.add_argument("--lwm-unroll-k", type=int, default=4)
+    ap.add_argument("--lwm-loss-coef", type=float, default=0.5)
+    ap.add_argument("--tcr-loss-coef", type=float, default=0.5)
     ap.add_argument("--save-dir", default="")
     ap.add_argument("--out", default="")
     ap.add_argument("--resume", default="")
@@ -2248,6 +2517,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             wm_rollout_fast_scale=args.wm_rollout_fast_scale,
             rcot_eval_steps=args.rcot_eval_steps,
             rcot_bptt_steps=args.rcot_bptt_steps,
+            tcr_train_steps=args.tcr_train_steps,
+            lwm_unroll_k=args.lwm_unroll_k,
+            lwm_loss_coef=args.lwm_loss_coef,
+            tcr_loss_coef=args.tcr_loss_coef,
             env_backend=args.backend,
             seed=args.seed,
             save_best_path=str(save_dir / f"{arch}_{args.preset}_best.pt") if save_dir else None,

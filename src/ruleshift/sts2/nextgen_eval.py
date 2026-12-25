@@ -1184,6 +1184,7 @@ def evaluate_zero_backprop_tta(
         "weights_sha256_before": before_sha256,
         "weights_sha256_after": after_sha256,
         "slow_weights_invariant": True,
+        "weight_sha256_unchanged": True,
         "rounds": rounds,
         "round1": rounds[0],
         "round_last": rounds[-1],
@@ -1203,7 +1204,7 @@ def evaluate_depth_scaling(
     model: nn.Module,
     seeds: Sequence[int],
     *,
-    depths: Sequence[int] = (1, 2, 3, 4, 6),
+    depths: Sequence[int] | None = None,
     set_eval_depth: Callable[[nn.Module, int], Any] | None = None,
     step_fn: Callable[..., tuple[Any, Any]] | None = None,
     init_state_fn: Callable[[nn.Module, int, torch.device], Any] | None = None,
@@ -1223,22 +1224,31 @@ def evaluate_depth_scaling(
 ) -> dict[str, Any]:
     """Sweep test-time compute depths `depths` on strictly paired seeds with frozen weights.
 
+    Default `depths`:
+      - `(0, 1, 2, 3, 4, 6)` for `a12_lwm` (`model.lwm_planner is not None`)
+      - `(1, 2, 3, 4, 6)` for `a12_tcr`, `rcot`, and all other models
+
     Applies depth `r` via (in priority order):
       1. Explicit `set_eval_depth(model, r)` hook (and/or `n_steps=r` if accepted by `step_fn`).
-      2. Model method `model.set_eval_depth(r)`.
+      2. Model method `model.set_eval_depth(r)` / `model.set_eval_steps(r)`.
       3. `n_steps=r` keyword argument on `step_fn` / `model.forward_step_packed` / `packed_mod.forward_step_packed`.
-      4. Direct integer attribute (`eval_depth`, `n_steps`, or `recur_steps`) on `model`.
+      4. Direct integer attribute (`eval_depth`, `eval_steps`, `n_steps`, or `recur_steps`) on `model`.
 
     Asserts `before_sha256 == after_sha256` across the entire sweep and computes paired
-    deltas, exact McNemar p-values, and floor z-scores of every depth `R != base_depth`
-    (with `base_depth = 1` when present, else `depths[0]`) against `base_depth`.
+    deltas, exact McNemar p-values, and floor z-scores against `base_depth` (`0` when present,
+    else `1` when present, else `depths[0]`), plus explicit `vs_r0` (when `0` in `depths`)
+    and `vs_r1` (when `1` in `depths`) dictionaries!
     """
+    if depths is None:
+        has_lwm = getattr(model, "lwm_planner", None) is not None
+        depths = (0, 1, 2, 3, 4, 6) if has_lwm else (1, 2, 3, 4, 6)
+
     depth_list: list[int] = []
     seen_d: set[int] = set()
     for d in depths:
         di = int(d)
-        if di < 1:
-            raise ValueError(f"Compute depth must be >= 1, got {di}")
+        if di < 0:
+            raise ValueError(f"Compute depth must be >= 0, got {di}")
         if di not in seen_d:
             seen_d.add(di)
             depth_list.append(di)
@@ -1254,14 +1264,14 @@ def evaluate_depth_scaling(
         preserve_starters=perturb_preserve_starters,
     )
 
-    # Detect available depth-control mechanism cleanly (supports set_eval_depth & Recurrent-CoT set_eval_steps!)
+    # Detect available depth-control mechanism cleanly (supports RCOT, LWM, and TCR!)
     model_set_depth = getattr(model, "set_eval_depth", None)
     model_set_depth_label = "model.set_eval_depth"
     if not callable(model_set_depth):
         model_set_depth = getattr(model, "set_eval_steps", None)
         model_set_depth_label = "model.set_eval_steps"
     if not callable(model_set_depth):
-        for sub_name in ("recurrent_trunk", "rcot_trunk", "trunk"):
+        for sub_name in ("recurrent_trunk", "rcot_trunk", "tcr_trunk", "lwm_planner", "trunk"):
             sub = getattr(model, sub_name, None)
             if sub is not None:
                 for m_name in ("set_eval_depth", "set_eval_steps"):
@@ -1272,6 +1282,13 @@ def evaluate_depth_scaling(
                         break
             if callable(model_set_depth):
                 break
+
+    # Snapshot original submodule eval_steps so we restore cleanly after the sweep
+    orig_sub_eval_steps: list[tuple[Any, int]] = []
+    for sub_name in ("rcot_trunk", "tcr_trunk", "lwm_planner", "recurrent_trunk", "trunk"):
+        sub = getattr(model, sub_name, None)
+        if sub is not None and isinstance(getattr(sub, "eval_steps", None), int):
+            orig_sub_eval_steps.append((sub, int(sub.eval_steps)))
 
     depth_attr_name: str | None = None
     orig_attr_val: Any = None
@@ -1345,6 +1362,11 @@ def evaluate_depth_scaling(
             res_r["depth"] = r
             by_depth[r] = res_r
     finally:
+        for sub, orig_r in orig_sub_eval_steps:
+            if hasattr(sub, "set_eval_steps") and callable(sub.set_eval_steps):
+                sub.set_eval_steps(orig_r)
+            else:
+                sub.eval_steps = orig_r
         if depth_attr_name is not None:
             setattr(model, depth_attr_name, orig_attr_val)
         if was_training:
@@ -1357,12 +1379,30 @@ def evaluate_depth_scaling(
         f"before={before_sha256} != after={after_sha256}"
     )
 
-    base_depth = 1 if 1 in by_depth else depth_list[0]
+    base_depth = 0 if 0 in by_depth else (1 if 1 in by_depth else depth_list[0])
     vs_base: dict[int, dict[str, Any]] = {
         r: paired_comparison_stats(by_depth[base_depth], by_depth[r], check_seeds=True)
         for r in depth_list
         if r != base_depth
     }
+    vs_r0: dict[int, dict[str, Any]] = (
+        {
+            r: paired_comparison_stats(by_depth[0], by_depth[r], check_seeds=True)
+            for r in depth_list
+            if r != 0
+        }
+        if 0 in by_depth
+        else {}
+    )
+    vs_r1: dict[int, dict[str, Any]] = (
+        {
+            r: paired_comparison_stats(by_depth[1], by_depth[r], check_seeds=True)
+            for r in depth_list
+            if r != 1
+        }
+        if 1 in by_depth
+        else {}
+    )
 
     best_depth = max(
         depth_list,
@@ -1387,8 +1427,11 @@ def evaluate_depth_scaling(
         "weights_sha256_before": before_sha256,
         "weights_sha256_after": after_sha256,
         "slow_weights_invariant": True,
+        "weight_sha256_unchanged": True,
         "by_depth": by_depth,
         "vs_base": vs_base,
+        "vs_r0": vs_r0,
+        "vs_r1": vs_r1,
         "wall_time_s": float(total_wall_s),
     }
 

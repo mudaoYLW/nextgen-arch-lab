@@ -37,12 +37,12 @@ AUX_TARGET_DIM = 5
 
 @dataclass(frozen=True)
 class SpireModelConfig:
-    """Strictly parameter-matched configuration for all 4 real-STS2 arms."""
+    """Strictly parameter-matched configuration for all real-STS2 arms."""
 
-    arch: str = "a10"  # "base" | "lv6" | "gdn" | "a10"
+    arch: str = "a10"  # "base" | "lv6" | "gdn" | "a10" | "rcot" | "gdn_rcot" | "a11" | "rcot_a11" | "a12" | "a12_lwm" | "a12_tcr"
     dim: int = 128
     n_heads: int = 4
-    n_layers: int = 4  # base/lv6/rcot use 4 unique blocks; gdn/a10/gdn_rcot/a11/a12 use 3 + module
+    n_layers: int = 4  # base/lv6/rcot/a11/a12_lwm use 4 blocks; gdn/a10/gdn_rcot/a12 use 3 + module; a12_tcr uses 2 wider core blocks
     ffn: int = 352
     num_hidden: int = 256
     head_hidden: int = 128
@@ -51,7 +51,7 @@ class SpireModelConfig:
     epi_bank_size: int = 384  # Covers an entire 3-Act STS2 run without eviction!
     use_content_prior: bool = True
     use_custom_ops: bool = True  # Use registered PyTorch/Triton custom ops in forward_chunk!
-    # Recurrent-Depth / Latent CoT (`rcot`, `gdn_rcot`, `a12`)
+    # Recurrent-Depth / Latent CoT (`rcot`, `gdn_rcot`, `a12`, `rcot_a11`)
     rcot_k_think: int = 4
     rcot_eval_steps: int = 2
     rcot_bptt_steps: int = 2
@@ -62,6 +62,16 @@ class SpireModelConfig:
     wm_key_dim: int = 32
     wm_fast_dim: int = 32
     wm_kv_slots: int = 64
+    # A12 Paradigm I: Latent Beam World Model (`a12_lwm`)
+    lwm_head_hidden: int = 72
+    lwm_beam_width: int = 6
+    lwm_branch_top_m: int = 3
+    lwm_eval_steps: int = 1
+    lwm_unroll_k: int = 4
+    # A12 Paradigm II: Think-Critique-Refine Recurrent Trunk (`a12_tcr`)
+    tcr_eval_steps: int = 3
+    tcr_bptt_steps: int = 3
+    tcr_k_think: int = 4
 
     @property
     def head_dim(self) -> int:
@@ -85,6 +95,14 @@ class SpireModelConfig:
         return self.arch in ("a11", "a12", "rcot_a11")
 
     @property
+    def use_lwm_search(self) -> bool:
+        return self.arch == "a12_lwm"
+
+    @property
+    def use_tcr(self) -> bool:
+        return self.arch == "a12_tcr"
+
+    @property
     def effective_wm_imag_steps(self) -> int:
         if self.wm_imag_steps is not None:
             return int(self.wm_imag_steps)
@@ -92,9 +110,12 @@ class SpireModelConfig:
 
     @property
     def effective_trunk_ffn(self) -> int:
-        # Keep `a11`/`a12`/`rcot_a11` (all attention blocks + WorldModel) within ±0.9% of LV6-1M (1.069M)!
-        if self.arch in ("a11", "a12", "rcot_a11"):
+        # Keep `a11`/`a12`/`rcot_a11`/`a12_lwm` (4L trunk + WorldModel) within ±1.0% of LV6-1M (1.069M)!
+        if self.arch in ("a11", "a12", "rcot_a11", "a12_lwm"):
             return max(64, (int(self.ffn * 2 // 3) // 32) * 32)
+        # Keep `a12_tcr` (2 wider core blocks + critique head = 408K trunk) within +0.15% of LV6-1M!
+        if self.arch == "a12_tcr":
+            return max(64, int(round(self.ffn * 1.5 / 32.0)) * 32)
         return self.ffn
 
     @property
@@ -107,7 +128,7 @@ class SpireModelConfig:
 
     @property
     def n_entity_layers(self) -> int:
-        # `gdn`/`a10`/`gdn_rcot`/`a12` trade 1 block for TriMemoryRunLayer; `a11` keeps all 4 attention layers!
+        # `gdn`/`a10`/`gdn_rcot`/`a12` trade 1 block for TriMemoryRunLayer; `a11`/`a12_lwm` keep all 4 attention layers!
         return self.n_layers - 1 if self.has_memory else self.n_layers
 
 
@@ -765,8 +786,10 @@ class SpireStepOut(NamedTuple):
     h_state_raw: torch.Tensor         # [..., D] pre-memory trunk state
     h_opts_raw: torch.Tensor          # [..., A, D] pre-memory option embeddings
     aux_epi_pred: torch.Tensor | None = None  # [..., A, AUX_TARGET_DIM] System-3 alignment aux pred (A10 train)
-    plan_out: Any | None = None               # Optional A11PlanOut (world-model + imagination outputs)
+    plan_out: Any | None = None               # Optional A11PlanOut / A12LwmPlanOut / TCRCritiqueOut
     h_state_aug: torch.Tensor | None = None   # [..., D] post-memory trunk state (equals h_state_raw if no run_mem)
+    tcr_snapshots: list[Any] | None = None    # Optional per-step TCRStepSnapshot list (`a12_tcr` deep supervision)
+    logits_base: torch.Tensor | None = None   # Optional [..., A] fp32 pre-plan_bonus policy logits (-inf off opt_mask)
 
 
 class SpireE2EModel(nn.Module):
@@ -774,7 +797,8 @@ class SpireE2EModel(nn.Module):
 
     Supports `base`, `lv6`, `gdn`, `a10`, `rcot` (Recurrent-Depth / Latent CoT),
     `gdn_rcot`, `a11` (JEPA World Model + Surprise-Gated Fast Dynamics + Latent Imagination),
-    and `a12` (Grand Unification: Recurrent-CoT + GDN + World-Model Fast Dynamics).
+    `rcot_a11`, `a12` (Grand Unification), `a12_lwm` (Paradigm I: Latent Beam World Model),
+    and `a12_tcr` (Paradigm II: Think-Critique-Refine Recurrent Trunk).
 
     Reuses `spire-mentor`'s exact `E2ENet` token embedding layout, `NumStem`, `PolicyHead`,
     and asymmetric `PRIV`-isolated `ValueModule`. Policy NEVER reads any `PRIV` field!
@@ -807,7 +831,7 @@ class SpireE2EModel(nn.Module):
 
         trunk_ffn = cfg.effective_trunk_ffn
 
-        # System 1: Intra-Decision Entity Transformer Trunk (Static OR Recurrent-Depth CoT)
+        # System 1: Intra-Decision Entity Transformer Trunk (Static, Recurrent-CoT, OR TCR)
         if cfg.use_rcot:
             from .recurrent_cot import RecurrentDepthConfig, RecurrentDepthEntityTrunk
 
@@ -826,10 +850,30 @@ class SpireE2EModel(nn.Module):
                 bptt_steps=cfg.rcot_bptt_steps,
             )
             self.rcot_trunk: Any | None = RecurrentDepthEntityTrunk(rcot_cfg)
+            self.tcr_trunk: Any | None = None
             self.blocks = nn.ModuleList()
             self.norm: nn.Module = nn.Identity()
+        elif cfg.use_tcr:
+            from .a12_tcr import TCRConfig, ThinkCritiqueRefineTrunk
+
+            tcr_cfg = TCRConfig(
+                dim=d,
+                n_heads=cfg.n_heads,
+                ffn=trunk_ffn,
+                qk_norm=cfg.qk_norm,
+                attn_gate=cfg.attn_gate,
+                n_core=2,
+                k_think=cfg.tcr_k_think,
+                eval_steps=cfg.tcr_eval_steps,
+                bptt_steps=cfg.tcr_bptt_steps,
+            )
+            self.rcot_trunk = None
+            self.tcr_trunk = ThinkCritiqueRefineTrunk(tcr_cfg)
+            self.blocks = nn.ModuleList()
+            self.norm = nn.Identity()
         else:
             self.rcot_trunk = None
+            self.tcr_trunk = None
             self.blocks = nn.ModuleList(
                 GatedEntityBlock(
                     d, cfg.n_heads, trunk_ffn, qk_norm=cfg.qk_norm, attn_gate=cfg.attn_gate
@@ -865,6 +909,20 @@ class SpireE2EModel(nn.Module):
             )
         else:
             self.wm_planner = None
+
+        # A12 Paradigm I: Latent Beam World Model (`a12_lwm`)
+        if cfg.use_lwm_search:
+            from .a12_lwm_search import LatentBeamWorldModel
+
+            self.lwm_planner: Any | None = LatentBeamWorldModel(
+                dim=d,
+                head_hidden=cfg.lwm_head_hidden,
+                beam_width=cfg.lwm_beam_width,
+                branch_top_m=cfg.lwm_branch_top_m,
+                eval_steps=cfg.lwm_eval_steps,
+            )
+        else:
+            self.lwm_planner = None
 
         # Policy heads (exact spire-mentor combat + OOC split!)
         self.kind = nn.Embedding(L.n_kind, d)
@@ -917,6 +975,10 @@ class SpireE2EModel(nn.Module):
     def set_eval_steps(self, n_steps: int) -> None:
         if self.rcot_trunk is not None:
             self.rcot_trunk.set_eval_steps(int(n_steps))
+        if self.lwm_planner is not None:
+            self.lwm_planner.set_eval_steps(int(n_steps))
+        if self.tcr_trunk is not None:
+            self.tcr_trunk.set_eval_steps(int(n_steps))
 
     def set_fast_scale(self, scale: float) -> None:
         if self.wm_planner is not None:
@@ -925,10 +987,18 @@ class SpireE2EModel(nn.Module):
     def set_plan_scale(self, mult: float) -> None:
         if self.wm_planner is not None:
             self.wm_planner.set_plan_scale(float(mult))
+        if self.lwm_planner is not None:
+            self.lwm_planner.set_plan_scale(float(mult))
+        if self.tcr_trunk is not None:
+            self.tcr_trunk.set_plan_scale(float(mult))
 
     def set_plan_override(self, value: float | None) -> None:
         if self.wm_planner is not None:
             self.wm_planner.set_plan_override(value)
+        if self.lwm_planner is not None:
+            self.lwm_planner.set_plan_override(value)
+        if self.tcr_trunk is not None:
+            self.tcr_trunk.set_plan_override(value)
 
     def init_memory(self, batch_size: int, device: torch.device | str) -> RunMemoryState | None:
         if self.run_mem is None:
@@ -966,9 +1036,15 @@ class SpireE2EModel(nn.Module):
         stems = _n(self.sec) + _n(self.small) + _n(self.num) + (
             self.id_gain.numel() + self.priv_id_gain.numel() + self.pool_gain.numel()
         )
-        trunk = _n(self.rcot_trunk) if self.rcot_trunk is not None else (_n(self.blocks) + _n(self.norm))
+        if self.rcot_trunk is not None:
+            trunk = _n(self.rcot_trunk)
+        elif self.tcr_trunk is not None:
+            trunk = _n(self.tcr_trunk)
+        else:
+            trunk = _n(self.blocks) + _n(self.norm)
         mem = _n(self.run_mem)
         wm = _n(self.wm_planner)
+        lwm = _n(self.lwm_planner)
         heads = _n(self.kind) + _n(self.head_combat) + _n(self.head_ooc)
         aux = _n(self.aux_opt) + _n(self.aux_state) + _n(self.aux_out)
         val = _n(self.value)
@@ -984,6 +1060,8 @@ class SpireE2EModel(nn.Module):
         }
         if wm > 0:
             out["world_model"] = wm
+        if lwm > 0:
+            out["lwm_planner"] = lwm
         return out
 
     def _lookups(
@@ -1025,6 +1103,35 @@ class SpireE2EModel(nn.Module):
                 prior = prior + torch.matmul(hot, pp)
         return x + self.num(torch.cat([cont, prior], -1))
 
+    def _policy_head_logits(
+        self,
+        h_state: torch.Tensor,    # [..., D]
+        h_opts: torch.Tensor,     # [..., A, D]
+        e_kind: torch.Tensor,     # [..., A, D]
+        opt_mask: torch.Tensor,   # [..., A] bool
+        is_combat: torch.Tensor,  # [...] bool
+        *,
+        mask_invalid: bool = True,
+    ) -> torch.Tensor:
+        """Compute base policy logits `[..., A]` via `head_combat` / `head_ooc`."""
+        lead = h_state.shape[:-1]
+        A = h_opts.shape[-2]
+        D = h_state.shape[-1]
+        hs_2d = h_state.reshape(-1, D)
+        ho_3d = h_opts.reshape(-1, A, D)
+        ek_3d = e_kind.reshape(-1, A, D)
+        cm_1d = is_combat.reshape(-1).bool()
+        w_dtype = self.head_combat.opt.weight.dtype
+        hs_c = hs_2d.to(dtype=w_dtype)
+        ho_c = ho_3d.to(dtype=w_dtype)
+        ek_c = ek_3d.to(dtype=w_dtype)
+        zc = self.head_combat(ho_c, hs_c, ek_c)
+        zo = self.head_ooc(ho_c, hs_c, ek_c)
+        logits = torch.where(cm_1d[:, None], zc, zo).reshape(*lead, A).float()
+        if mask_invalid:
+            logits = logits.masked_fill(~opt_mask.bool(), float("-inf"))
+        return logits
+
     def _entity_trunk(
         self,
         b: _e2e_net.TokenBatch,
@@ -1042,12 +1149,67 @@ class SpireE2EModel(nn.Module):
             return self.rcot_trunk.forward_dense(
                 x, keep, b.cls_pos, n_steps=n_steps, bptt_steps=bptt_steps
             )
+        if self.tcr_trunk is not None:
+            e_kind = self.kind(b.cls_kind)
+            x_res, h_state, h_opts, _ = self.tcr_trunk.forward_dense(
+                x,
+                keep,
+                b.cls_pos,
+                e_kind,
+                b.opt_mask,
+                b.is_combat,
+                n_steps=n_steps,
+                bptt_steps=bptt_steps,
+                policy_head_fn=self._policy_head_logits,
+                return_all_steps=False,
+            )
+            return x_res, h_state, h_opts
         for blk in self.blocks:
             x = blk(x, keep)
         h = self.norm(x)
         h_state = h[:, 0]
         h_opts = torch.gather(h, 1, b.cls_pos[..., None].expand(-1, -1, h.shape[-1]))
         return x, h_state, h_opts
+
+    def _entity_trunk_with_tcr(
+        self,
+        b: _e2e_net.TokenBatch,
+        *,
+        n_steps: int | None = None,
+        bptt_steps: int | None = None,
+        return_all_steps: bool = False,
+    ) -> tuple[
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        Any | None,
+        list[Any] | None,
+        torch.Tensor | None,
+    ]:
+        if self.tcr_trunk is not None:
+            x = self.embed(b.cat, b.cont, b.sec, b.pool_t, b.pool_ok, b.pool_cnt)
+            keep = (~b.pad)[:, None, None, :]
+            e_kind = self.kind(b.cls_kind)
+            res = self.tcr_trunk.forward_dense(
+                x,
+                keep,
+                b.cls_pos,
+                e_kind,
+                b.opt_mask,
+                b.is_combat,
+                n_steps=n_steps,
+                bptt_steps=bptt_steps,
+                policy_head_fn=self._policy_head_logits,
+                return_all_steps=return_all_steps,
+            )
+            if return_all_steps:
+                x_res, h_state, h_opts, crit_out, snapshots = res
+            else:
+                x_res, h_state, h_opts, crit_out = res
+                snapshots = None
+            return x_res, h_state, h_opts, crit_out, snapshots, e_kind
+        x_res, h_state, h_opts = self._entity_trunk(b, n_steps=n_steps, bptt_steps=bptt_steps)
+        return x_res, h_state, h_opts, None, None, None
 
     def _heads_and_value(
         self,
@@ -1063,11 +1225,17 @@ class SpireE2EModel(nn.Module):
         fast_dyn_state: Any | None = None,
         fast_scale: float | None = None,
         surprise: torch.Tensor | None = None,
+        n_steps: int | None = None,
+        tcr_crit_out: Any | None = None,
+        tcr_snapshots: list[Any] | None = None,
+        e_kind_precomputed: torch.Tensor | None = None,
     ) -> SpireStepOut:
-        e_kind = self.kind(b.cls_kind)
+        e_kind = e_kind_precomputed if e_kind_precomputed is not None else self.kind(b.cls_kind)
         zc = self.head_combat(h_opts_aug.to(e_kind.dtype), h_state_aug.to(e_kind.dtype), e_kind)
         zo = self.head_ooc(h_opts_aug.to(e_kind.dtype), h_state_aug.to(e_kind.dtype), e_kind)
-        logits = torch.where(b.is_combat[:, None], zc, zo)
+        logits_base_raw = torch.where(b.is_combat[:, None], zc, zo)
+        logits_base = logits_base_raw.float().masked_fill(~b.opt_mask, float("-inf"))
+        logits = logits_base_raw
 
         plan_out: Any | None = None
         if self.wm_planner is not None:
@@ -1082,7 +1250,22 @@ class SpireE2EModel(nn.Module):
                 surprise=surprise,
                 detach_plan_inputs=True,
             )
-            logits = logits.float() + plan_out.plan_bonus.float()
+            logits = logits_base_raw.float() + plan_out.plan_bonus.float()
+        elif self.lwm_planner is not None:
+            plan_out = self.lwm_planner(
+                h_state_aug,
+                h_opts_aug,
+                e_kind,
+                b.opt_mask,
+                b.is_combat,
+                prior_logits=logits_base.detach(),
+                search_steps=n_steps,
+                detach_plan_inputs=True,
+            )
+            logits = logits_base_raw.float() + plan_out.plan_bonus.float()
+        elif tcr_crit_out is not None:
+            plan_out = tcr_crit_out
+            logits = logits_base_raw.float() + tcr_crit_out.plan_bonus.float()
 
         logits = logits.masked_fill(~b.opt_mask, float("-inf"))
         logp = torch.log_softmax(logits.float(), dim=-1)
@@ -1125,6 +1308,8 @@ class SpireE2EModel(nn.Module):
             aux_epi_pred=aux_epi_pred.float() if aux_epi_pred is not None else None,
             plan_out=plan_out,
             h_state_aug=h_state_aug.float(),
+            tcr_snapshots=tcr_snapshots,
+            logits_base=logits_base,
         )
 
     def forward_step(
@@ -1143,9 +1328,14 @@ class SpireE2EModel(nn.Module):
         reset_fast_dyn: bool = True,
         obs_phys: torch.Tensor | None = None,
         surprise: torch.Tensor | None = None,
+        return_all_steps: bool = False,
     ) -> tuple[SpireStepOut, RunMemoryState | None]:
         """Single-step streaming forward pass over `B` parallel runs."""
-        x_res, h_state, h_opts = self._entity_trunk(b, n_steps=n_steps)
+        x_res, h_state, h_opts, tcr_crit_out, tcr_snapshots, e_kind_pre = (
+            self._entity_trunk_with_tcr(
+                b, n_steps=n_steps, return_all_steps=return_all_steps
+            )
+        )
         if self.run_mem is not None:
             B = h_state.shape[0]
             if state is None:
@@ -1185,6 +1375,10 @@ class SpireE2EModel(nn.Module):
             fast_dyn_state=fast_dyn_state,
             fast_scale=fast_scale,
             surprise=surprise,
+            n_steps=n_steps,
+            tcr_crit_out=tcr_crit_out,
+            tcr_snapshots=tcr_snapshots,
+            e_kind_precomputed=e_kind_pre,
         )
         return out, new_state
 
@@ -1226,6 +1420,7 @@ class SpireE2EModel(nn.Module):
         time_major: bool = False,
         n_steps: int | None = None,
         bptt_steps: int | None = None,
+        return_all_steps: bool = False,
     ) -> tuple[SpireStepOut, RunMemoryState | None]:
         """Batched chunked PPO forward pass over `B` environments × `L` sequential decisions.
 
@@ -1234,8 +1429,13 @@ class SpireE2EModel(nn.Module):
         direct concatenation of per-step worker-packed row batches!), and `SpireStepOut` tensors
         are returned in matching `(t * B + env_i)` order.
         """
-        x_res, h_state_flat, h_opts_flat = self._entity_trunk(
-            b_flat, n_steps=n_steps, bptt_steps=bptt_steps
+        x_res, h_state_flat, h_opts_flat, tcr_crit_out, tcr_snapshots, e_kind_pre = (
+            self._entity_trunk_with_tcr(
+                b_flat,
+                n_steps=n_steps,
+                bptt_steps=bptt_steps,
+                return_all_steps=return_all_steps,
+            )
         )
         A, D = h_opts_flat.shape[1], h_opts_flat.shape[2]
         epi_aux_pair: tuple[torch.Tensor, torch.Tensor] | None = None
@@ -1277,6 +1477,10 @@ class SpireE2EModel(nn.Module):
             h_opts_aug,
             compute_value=True,
             epi_aux_pair=epi_aux_pair,
+            n_steps=n_steps,
+            tcr_crit_out=tcr_crit_out,
+            tcr_snapshots=tcr_snapshots,
+            e_kind_precomputed=e_kind_pre,
         )
         return out, final_state
 

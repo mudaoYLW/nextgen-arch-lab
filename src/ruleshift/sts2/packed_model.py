@@ -19,6 +19,7 @@ shared weights — never modifying `model.py`, `ops.py`, or `spire-mentor`:
 
 from __future__ import annotations
 
+from typing import Any
 import warnings
 
 import torch
@@ -33,6 +34,7 @@ except Exception:  # pragma: no cover - older PyTorch builds without varlen_attn
     _varlen_attn = None  # type: ignore[assignment]
 
 from .a11_world_model import A11PlanOut
+from .a12_lwm_search import A12LwmPlanOut
 from .model import (
     AUX_TARGET_DIM,
     FEEDBACK_DIM,
@@ -216,6 +218,40 @@ class _PackedWmPlanNoFastModule(nn.Module):
         return tuple(out)
 
 
+class _PackedLwmStep1Module(nn.Module):
+    """Compiled fast-path wrapper for `LatentBeamWorldModel` at `search_steps=1`.
+
+    Fuses all 1-step `T_act` + `latent_policy` + `eval_imag_value` + `eval_phys_val` +
+    counterfactual advantage ops into one Inductor CUDA kernel graph for full-speed
+    on-policy training, while multi-step beam search (`R = 0` or `R >= 2`) runs eagerly.
+    """
+
+    def __init__(self, lwm_planner: nn.Module) -> None:
+        super().__init__()
+        self.lwm_planner = lwm_planner
+
+    def forward(
+        self,
+        h_state: torch.Tensor,
+        h_opts: torch.Tensor,
+        e_kind: torch.Tensor,
+        opt_mask: torch.Tensor,
+        is_combat: torch.Tensor,
+        prior_logits: torch.Tensor,
+    ) -> tuple[torch.Tensor, ...]:
+        out = self.lwm_planner(
+            h_state,
+            h_opts,
+            e_kind,
+            opt_mask,
+            is_combat,
+            prior_logits=prior_logits,
+            search_steps=1,
+            detach_plan_inputs=True,
+        )
+        return tuple(out)
+
+
 def compile_packed_trunk(
     model: SpireE2EModel, *, compile_stems_and_heads: bool = True
 ) -> SpireE2EModel:
@@ -245,12 +281,27 @@ def compile_packed_trunk(
             object.__setattr__(blk, "_packed_compiled_post", torch.compile(_PackedPostAttnModule(blk), dynamic=True))
         object.__setattr__(rcot, "_packed_compiled_rcot", True)
 
+    tcr = getattr(model, "tcr_trunk", None)
+    if tcr is not None and getattr(tcr, "_packed_compiled_tcr", None) is None:
+        for blk in list(tcr.core):
+            object.__setattr__(blk, "_packed_compiled_pre", torch.compile(_PackedPreAttnModule(blk), dynamic=True))
+            object.__setattr__(blk, "_packed_compiled_post", torch.compile(_PackedPostAttnModule(blk), dynamic=True))
+        object.__setattr__(tcr, "_packed_compiled_tcr", True)
+
     wm_planner = getattr(model, "wm_planner", None)
     if wm_planner is not None and getattr(model, "_packed_compiled_wm", None) is None:
         object.__setattr__(
             model,
             "_packed_compiled_wm",
             torch.compile(_PackedWmPlanNoFastModule(wm_planner), dynamic=True),
+        )
+
+    lwm_planner = getattr(model, "lwm_planner", None)
+    if lwm_planner is not None and getattr(model, "_packed_compiled_lwm_s1", None) is None:
+        object.__setattr__(
+            model,
+            "_packed_compiled_lwm_s1",
+            torch.compile(_PackedLwmStep1Module(lwm_planner), dynamic=True),
         )
 
     if compile_stems_and_heads:
@@ -445,6 +496,20 @@ def _entity_trunk_packed(
             h_opts_packed, pb.cls_dst, pb.n_real, pb.n_opt, fill_value=0.0
         )
         return x_res, h_state, h_opts_dense, h_opts_packed
+    if getattr(model, "tcr_trunk", None) is not None:
+        e_kind = model.kind(pb.cls_kind)
+        x_res, h_state, h_opts_dense, _ = model.tcr_trunk.forward_packed(
+            x,
+            pb,
+            e_kind,
+            n_steps=n_steps,
+            bptt_steps=bptt_steps,
+            attn_mode=attn_mode,
+            policy_head_fn=model._policy_head_logits,
+            return_all_steps=False,
+        )
+        h_opts_packed = h_opts_dense.reshape(pb.n_real * pb.n_opt, model.cfg.dim)[pb.cls_dst]
+        return x_res, h_state, h_opts_dense, h_opts_packed
 
     n, d = int(x.shape[0]), int(x.shape[1])
     attn = e2e_net.Varlen(pb.cu, pb.cu, pb.max_len, pb.max_len, n, n, attn_mode)
@@ -466,6 +531,52 @@ def _entity_trunk_packed(
     return x, h_state, h_opts_dense, h_opts_packed
 
 
+def _entity_trunk_packed_with_tcr(
+    model: SpireE2EModel,
+    pb: SparsePackedBatch,
+    *,
+    attn_mode: str = "auto",
+    n_steps: int | None = None,
+    bptt_steps: int | None = None,
+    return_all_steps: bool = False,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    Any | None,
+    list[Any] | None,
+    torch.Tensor | None,
+]:
+    tcr_trunk = getattr(model, "tcr_trunk", None)
+    if tcr_trunk is not None:
+        x = embed_packed_sparse(
+            model, pb.cat, pb.cont, pb.sec, pb.pool_tok, pb.pool_vid, pb.pool_w, priv=False
+        )
+        e_kind = model.kind(pb.cls_kind)
+        res = tcr_trunk.forward_packed(
+            x,
+            pb,
+            e_kind,
+            n_steps=n_steps,
+            bptt_steps=bptt_steps,
+            attn_mode=attn_mode,
+            policy_head_fn=model._policy_head_logits,
+            return_all_steps=return_all_steps,
+        )
+        if return_all_steps:
+            x_res, h_state, h_opts_dense, crit_out, snapshots = res
+        else:
+            x_res, h_state, h_opts_dense, crit_out = res
+            snapshots = None
+        h_opts_packed = h_opts_dense.reshape(pb.n_real * pb.n_opt, model.cfg.dim)[pb.cls_dst]
+        return x_res, h_state, h_opts_dense, h_opts_packed, crit_out, snapshots, e_kind
+    x_res, h_state, h_opts_dense, h_opts_packed = _entity_trunk_packed(
+        model, pb, attn_mode=attn_mode, n_steps=n_steps, bptt_steps=bptt_steps
+    )
+    return x_res, h_state, h_opts_dense, h_opts_packed, None, None, None
+
+
 def _heads_and_value_packed(
     model: SpireE2EModel,
     pb: SparsePackedBatch,
@@ -483,14 +594,18 @@ def _heads_and_value_packed(
     fast_scale: float | None = None,
     surprise: torch.Tensor | None = None,
     attn_mode: str = "auto",
+    n_steps: int | None = None,
+    tcr_crit_out: Any | None = None,
+    tcr_snapshots: list[Any] | None = None,
+    e_kind_precomputed: torch.Tensor | None = None,
 ) -> SpireStepOut:
-    """Packed PolicyHead (real options only!) + optional World-Model Planner + Aux + asymmetric ValueModule."""
+    """Packed PolicyHead (real options only!) + optional World-Model/LWM/TCR Planner + Aux + asymmetric ValueModule."""
     n_rows = pb.n_real
     n_opt = pb.n_opt
     row = pb.cls_row
 
     # Policy heads strictly on real options (ZERO PRIV access!)
-    e_kind = model.kind(pb.cls_kind)
+    e_kind = e_kind_precomputed if e_kind_precomputed is not None else model.kind(pb.cls_kind)
     hs_cast = h_state_aug.to(e_kind.dtype)
     ho_cast = h_opts_aug_packed.to(e_kind.dtype)
     ch_c = getattr(model, "_packed_compiled_head_combat", None)
@@ -507,11 +622,14 @@ def _heads_and_value_packed(
         zc = model.head_combat.forward_packed(ho_cast, hs_cast, e_kind, row)
         zo = model.head_ooc.forward_packed(ho_cast, hs_cast, e_kind, row)
     z = torch.where(pb.is_combat[row], zc, zo)
-    logits = _scatter_packed_opts(z, pb.cls_dst, n_rows, n_opt, fill_value=float("-inf"))
+    logits_raw = _scatter_packed_opts(z, pb.cls_dst, n_rows, n_opt, fill_value=0.0).float()
+    logits_base = logits_raw.masked_fill(~pb.opt_mask, float("-inf"))
+    logits = logits_base
 
-    # Optional A11/A12 World-Model + Fast-Dynamics + Latent Imagination bonus
+    # Optional A11/A12 World-Model, Paradigm I LWM Beam Search, or Paradigm II TCR critique bonus
     plan_out: Any | None = None
     wm_planner = getattr(model, "wm_planner", None)
+    lwm_planner = getattr(model, "lwm_planner", None)
     if wm_planner is not None:
         if h_opts_aug_dense is None:
             h_opts_aug_dense = _scatter_packed_opts(
@@ -546,7 +664,50 @@ def _heads_and_value_packed(
                 surprise=surprise,
                 detach_plan_inputs=True,
             )
-        logits = (logits.float() + plan_out.plan_bonus.float()).masked_fill(
+        logits = (logits_raw + plan_out.plan_bonus.float()).masked_fill(
+            ~pb.opt_mask, float("-inf")
+        )
+    elif lwm_planner is not None:
+        if h_opts_aug_dense is None:
+            h_opts_aug_dense = _scatter_packed_opts(
+                h_opts_aug_packed, pb.cls_dst, n_rows, n_opt, fill_value=0.0
+            )
+        e_kind_dense = _scatter_packed_opts(e_kind, pb.cls_dst, n_rows, n_opt, fill_value=0.0)
+        eff_r = lwm_planner.eval_steps if n_steps is None else int(n_steps)
+        compiled_lwm_s1 = getattr(model, "_packed_compiled_lwm_s1", None)
+        if (
+            compiled_lwm_s1 is not None
+            and eff_r == 1
+            and h_state_aug.is_cuda
+            and not torch.compiler.is_compiling()
+        ):
+            plan_out = A12LwmPlanOut(
+                *compiled_lwm_s1(
+                    h_state_aug,
+                    h_opts_aug_dense,
+                    e_kind_dense,
+                    pb.opt_mask,
+                    pb.is_combat,
+                    logits_base.detach(),
+                )
+            )
+        else:
+            plan_out = lwm_planner(
+                h_state_aug,
+                h_opts_aug_dense,
+                e_kind_dense,
+                pb.opt_mask,
+                pb.is_combat,
+                prior_logits=logits_base.detach(),
+                search_steps=n_steps,
+                detach_plan_inputs=True,
+            )
+        logits = (logits_raw + plan_out.plan_bonus.float()).masked_fill(
+            ~pb.opt_mask, float("-inf")
+        )
+    elif tcr_crit_out is not None:
+        plan_out = tcr_crit_out
+        logits = (logits_raw + tcr_crit_out.plan_bonus.float()).masked_fill(
             ~pb.opt_mask, float("-inf")
         )
 
@@ -596,6 +757,8 @@ def _heads_and_value_packed(
         aux_epi_pred=aux_epi_pred.float() if aux_epi_pred is not None else None,
         plan_out=plan_out,
         h_state_aug=h_state_aug.float(),
+        tcr_snapshots=tcr_snapshots,
+        logits_base=logits_base,
     )
 
 
@@ -622,15 +785,25 @@ def forward_step_packed(
     reset_fast_dyn: bool = True,
     fast_scale: float | None = None,
     obs_phys: torch.Tensor | None = None,
+    return_all_steps: bool = False,
 ) -> tuple[SpireStepOut, RunMemoryState | None]:
     """Pad-free streaming 1-decision forward over `B` parallel runs.
 
-    Supports all architectures (`base`, `lv6`, `gdn`, `a10`, `rcot`, `gdn_rcot`, `a11`, `a12`).
+    Supports all architectures (`base`, `lv6`, `gdn`, `a10`, `rcot`, `gdn_rcot`, `a11`,
+    `rcot_a11`, `a12`, `a12_lwm`, `a12_tcr`).
     When `model.wm_planner` is active and `fast_dyn_state` is passed with `update_fast_dyn=True`,
     updates `fast_dyn_state` via surprise-gated closed-form fast dynamics BEFORE imagination.
     """
-    x_res, h_state, h_opts_dense, h_opts_packed = _entity_trunk_packed(
-        model, pb, attn_mode=attn_mode, n_steps=n_steps
+    (
+        x_res,
+        h_state,
+        h_opts_dense,
+        h_opts_packed,
+        tcr_crit_out,
+        tcr_snapshots,
+        e_kind_pre,
+    ) = _entity_trunk_packed_with_tcr(
+        model, pb, attn_mode=attn_mode, n_steps=n_steps, return_all_steps=return_all_steps
     )
     B = pb.n_real
     A = pb.n_opt
@@ -703,6 +876,10 @@ def forward_step_packed(
         fast_scale=fast_scale,
         surprise=surprise,
         attn_mode=attn_mode,
+        n_steps=n_steps,
+        tcr_crit_out=tcr_crit_out,
+        tcr_snapshots=tcr_snapshots,
+        e_kind_precomputed=e_kind_pre,
     )
     return out, new_state
 
@@ -721,6 +898,7 @@ def forward_chunk_packed(
     attn_mode: str = "auto",
     n_steps: int | None = None,
     bptt_steps: int | None = None,
+    return_all_steps: bool = False,
 ) -> tuple[SpireStepOut, RunMemoryState | None]:
     """Pad-free Recurrent PPO chunk forward + exact backward over `B` envs x `L` steps.
 
@@ -731,8 +909,21 @@ def forward_chunk_packed(
     if pb.n_real != B * L:
         raise ValueError(f"Expected pb.n_real == B * L ({B * L}), got {pb.n_real}")
 
-    x_res, h_state_flat, h_opts_dense_flat, h_opts_packed = _entity_trunk_packed(
-        model, pb, attn_mode=attn_mode, n_steps=n_steps, bptt_steps=bptt_steps
+    (
+        x_res,
+        h_state_flat,
+        h_opts_dense_flat,
+        h_opts_packed,
+        tcr_crit_out,
+        tcr_snapshots,
+        e_kind_pre,
+    ) = _entity_trunk_packed_with_tcr(
+        model,
+        pb,
+        attn_mode=attn_mode,
+        n_steps=n_steps,
+        bptt_steps=bptt_steps,
+        return_all_steps=return_all_steps,
     )
     A = pb.n_opt
     D = model.cfg.dim
@@ -791,6 +982,10 @@ def forward_chunk_packed(
         compute_aux=True,
         epi_aux_pair=epi_aux_pair,
         attn_mode=attn_mode,
+        n_steps=n_steps,
+        tcr_crit_out=tcr_crit_out,
+        tcr_snapshots=tcr_snapshots,
+        e_kind_precomputed=e_kind_pre,
     )
     return out, final_state
 
@@ -1128,7 +1323,9 @@ class CompiledPackedRolloutStep:
         model = self.model
         has_mem = model.run_mem is not None
         has_rcot = getattr(model, "rcot_trunk", None) is not None
+        has_tcr = getattr(model, "tcr_trunk", None) is not None
         has_wm = getattr(model, "wm_planner", None) is not None
+        has_lwm = getattr(model, "lwm_planner", None) is not None
         compute_value = self.compute_value
         use_triton_step = self.use_triton_step
         resolved_mode = self._resolved_mode
@@ -1164,12 +1361,17 @@ class CompiledPackedRolloutStep:
             torch.Tensor,
             torch.Tensor,
             torch.Tensor | None,
+            torch.Tensor,
         ]:
             b = is_combat.shape[0]
             a_opt = opt_mask.shape[1]
             n = cat.shape[0]
 
             x = embed_packed_sparse(model, cat, cont, sec, pool_tok, pool_vid, pool_w, priv=False)
+            e_kind: torch.Tensor | None = None
+            tcr_crit: Any | None = None
+            h_opts_dense: torch.Tensor | None = None
+
             if has_rcot:
                 assert model.rcot_trunk is not None
                 x, h_state, h_opts_packed = model.rcot_trunk.forward_packed_tensors(
@@ -1181,6 +1383,24 @@ class CompiledPackedRolloutStep:
                     n_steps=r_steps,
                     attn_mode=resolved_mode,
                 )
+            elif has_tcr:
+                assert model.tcr_trunk is not None
+                e_kind = model.kind(cls_kind)
+                x, h_state, h_opts_dense, tcr_crit = model.tcr_trunk.forward_packed_tensors(
+                    x,
+                    cu,
+                    cls_tok,
+                    cls_dst,
+                    e_kind,
+                    opt_mask,
+                    is_combat,
+                    max_len_b,
+                    n_real=b,
+                    n_steps=r_steps,
+                    attn_mode=resolved_mode,
+                    policy_head_fn=model._policy_head_logits,
+                )
+                h_opts_packed = h_opts_dense.reshape(b * a_opt, d)[cls_dst]
             else:
                 pad_idx = None if use_varlen else _pad_self_attn_indices(cu, max_len_b, n)
                 for blk in model.blocks:
@@ -1197,8 +1417,7 @@ class CompiledPackedRolloutStep:
                 h_state = h[cu[:b].long()]
                 h_opts_packed = h[cls_tok]
 
-            h_opts_dense: torch.Tensor | None = None
-            if has_mem or has_wm or need_opts_dense:
+            if h_opts_dense is None and (has_mem or has_wm or has_lwm or need_opts_dense):
                 out_opts = h_opts_packed.new_zeros((b * a_opt, d))
                 out_opts[cls_dst] = h_opts_packed
                 h_opts_dense = out_opts.view(b, a_opt, d)
@@ -1244,15 +1463,18 @@ class CompiledPackedRolloutStep:
                 h_state_aug = h_state
                 h_opts_aug_packed = h_opts_packed
 
-            e_kind = model.kind(cls_kind)
+            if e_kind is None:
+                e_kind = model.kind(cls_kind)
             hs_cast = h_state_aug.to(e_kind.dtype)
             ho_cast = h_opts_aug_packed.to(e_kind.dtype)
             zc = model.head_combat.forward_packed(ho_cast, hs_cast, e_kind, cls_row)
             zo = model.head_ooc.forward_packed(ho_cast, hs_cast, e_kind, cls_row)
             z = torch.where(is_combat[cls_row], zc, zo)
-            logits_flat = z.new_full((b * a_opt,), float("-inf"))
-            logits_flat[cls_dst] = z
-            logits = logits_flat.view(b, a_opt).float()
+            logits_raw_flat = z.new_zeros((b * a_opt,))
+            logits_raw_flat[cls_dst] = z
+            logits_raw = logits_raw_flat.view(b, a_opt).float()
+            logits_base = logits_raw.masked_fill(~opt_mask, float("-inf"))
+            logits = logits_base
             if has_wm:
                 assert model.wm_planner is not None and h_opts_aug_dense is not None
                 ek_flat = e_kind.new_zeros((b * a_opt, d))
@@ -1267,11 +1489,34 @@ class CompiledPackedRolloutStep:
                     None,
                     detach_plan_inputs=True,
                 )
-                logits = (logits + plan_out.plan_bonus.float()).masked_fill(
+                logits = (logits_raw + plan_out.plan_bonus.float()).masked_fill(
+                    ~opt_mask, float("-inf")
+                )
+            elif has_lwm:
+                assert model.lwm_planner is not None and h_opts_aug_dense is not None
+                ek_flat = e_kind.new_zeros((b * a_opt, d))
+                ek_flat[cls_dst] = e_kind
+                e_kind_dense = ek_flat.view(b, a_opt, d)
+                lwm_out = model.lwm_planner(
+                    h_state_aug,
+                    h_opts_aug_dense,
+                    e_kind_dense,
+                    opt_mask,
+                    is_combat,
+                    prior_logits=logits_base.detach(),
+                    search_steps=r_steps,
+                    detach_plan_inputs=True,
+                )
+                logits = (logits_raw + lwm_out.plan_bonus.float()).masked_fill(
+                    ~opt_mask, float("-inf")
+                )
+            elif has_tcr:
+                assert tcr_crit is not None
+                logits = (logits_raw + tcr_crit.plan_bonus.float()).masked_fill(
                     ~opt_mask, float("-inf")
                 )
             logp = torch.log_softmax(logits, dim=-1)
-            return x, h_state, h_state_aug, logits, logp, h_opts_dense
+            return x, h_state, h_state_aug, logits, logp, h_opts_dense, logits_base
 
         def _eager_step(
             cat: torch.Tensor,
@@ -1300,7 +1545,7 @@ class CompiledPackedRolloutStep:
             val_args = extra[idx:] if compute_value else ()
 
             with torch.amp.autocast(device_type=dev_type, dtype=amp_dtype, enabled=amp_enabled):
-                x_res, h_state, h_state_aug, logits, logp, h_opts_dense = _trunk_and_policy(
+                x_res, h_state, h_state_aug, logits, logp, h_opts_dense, _ = _trunk_and_policy(
                     cat,
                     cont,
                     sec,
@@ -1401,7 +1646,7 @@ class CompiledPackedRolloutStep:
             val_args = extra[idx:] if compute_value else ()
 
             with torch.amp.autocast(device_type=dev_type, dtype=amp_dtype, enabled=amp_enabled):
-                x_res, h_state, h_state_aug, logits, logp, h_opts_dense = _trunk_and_policy(
+                x_res, h_state, h_state_aug, logits, logp, h_opts_dense, logits_base = _trunk_and_policy(
                     cat,
                     cont,
                     sec,
@@ -1461,7 +1706,7 @@ class CompiledPackedRolloutStep:
                 prev_state_h.copy_(h_state.float())  # type: ignore[attr-defined]
 
             assert h_opts_dense is not None
-            return logits, logp, vc, vr, val, h_state.float(), h_opts_dense.float()
+            return logits, logp, vc, vr, val, h_state.float(), h_opts_dense.float(), logits_base
 
         self._eager_step_fn = _eager_step
         self._eager_fwd_fn = _eager_fwd
@@ -1485,8 +1730,14 @@ class CompiledPackedRolloutStep:
         dev = pb.cat.device
         max_len_b = _bucket_max_len(pb.max_len)
         rcot_trunk = getattr(self.model, "rcot_trunk", None)
+        tcr_trunk = getattr(self.model, "tcr_trunk", None)
+        lwm_planner = getattr(self.model, "lwm_planner", None)
         if rcot_trunk is not None:
             r_steps = int(n_steps) if n_steps is not None else int(rcot_trunk.eval_steps)
+        elif tcr_trunk is not None:
+            r_steps = int(n_steps) if n_steps is not None else int(tcr_trunk.eval_steps)
+        elif lwm_planner is not None:
+            r_steps = int(n_steps) if n_steps is not None else int(lwm_planner.eval_steps)
         else:
             r_steps = 0
         args: list[object] = [
@@ -1627,7 +1878,7 @@ class CompiledPackedRolloutStep:
         )
         assert fn is not None
         try:
-            logits, logp, vc, vr, val, h_state_raw, h_opts_raw = fn(*args)
+            logits, logp, vc, vr, val, h_state_raw, h_opts_raw, logits_base = fn(*args)
         except Exception as exc:
             if fn is self._compiled_fwd_fn:
                 warnings.warn(
@@ -1637,7 +1888,7 @@ class CompiledPackedRolloutStep:
                 )
                 self._compile_failed = True
                 assert self._eager_fwd_fn is not None
-                logits, logp, vc, vr, val, h_state_raw, h_opts_raw = self._eager_fwd_fn(*args)
+                logits, logp, vc, vr, val, h_state_raw, h_opts_raw, logits_base = self._eager_fwd_fn(*args)
             else:
                 raise
 
@@ -1651,6 +1902,7 @@ class CompiledPackedRolloutStep:
             h_state_raw=h_state_raw,
             h_opts_raw=h_opts_raw,
             aux_epi_pred=None,
+            logits_base=logits_base,
         )
         return out, out_state
 

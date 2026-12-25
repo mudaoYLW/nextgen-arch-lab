@@ -1,4 +1,4 @@
-# ruleshift-lab
+# nextgen-arch-lab *(原 `ruleshift-lab`)*
 
 > **下一代通用智能架构实验室（`A1 → A12` 统一主仓）**：系统探索超越静态 Transformer + PPO 的四大核心难题——**极少样本悟规律**、**零反传持续学习不遗忘**、**测试时思考深度缩放** 与 **规模扩张红利（Scaling Law）**。
 >

@@ -158,6 +158,7 @@ def run_litmus_suite(
     batch_size: int = 64,
     depths: tuple[int, ...] = (1, 2, 3, 4, 6),
     use_bf16: bool = True,
+    level3_only: bool = False,
     out_path: Path | None = None,
 ) -> dict[str, Any]:
     t_all = time.perf_counter()
@@ -172,6 +173,7 @@ def run_litmus_suite(
             "tta_rounds": tta_rounds,
             "seed_start": seed_start,
             "depths": list(depths),
+            "level3_only": bool(level3_only),
             "arms": [{"label": lbl, "arch": arch, "ckpt": ckpt} for lbl, arch, ckpt in arms],
         },
         "litmus1_a0_paired": {},
@@ -251,18 +253,32 @@ def run_litmus_suite(
 
     print("\n================ [LITMUS 2] TEST-TIME COMPUTE-DEPTH SCALING ================", flush=True)
     for label, (arch, model, _) in loaded_models.items():
-        if not model.cfg.use_rcot:
+        supports_depth = bool(model.cfg.use_rcot or model.cfg.use_lwm_search or model.cfg.use_tcr)
+        if not supports_depth:
             continue
+        if model.cfg.use_lwm_search:
+            arm_depths = (0, *depths) if 0 not in depths else depths
+        else:
+            arm_depths = tuple(r for r in depths if r >= 1)
+            if not arm_depths:
+                arm_depths = (1, 2, 3, 4, 6)
+
         ds = evaluate_depth_scaling(
             model,
             a0_seeds,
-            depths=depths,
+            depths=arm_depths,
             device=device,
             batch_size=batch_size,
             use_bf16=use_bf16,
         )
-        # Restore default eval steps
-        model.set_eval_steps(2)
+        # Restore canonical default eval steps
+        if model.cfg.use_lwm_search:
+            model.set_eval_steps(model.cfg.lwm_eval_steps)
+        elif model.cfg.use_tcr:
+            model.set_eval_steps(model.cfg.tcr_eval_steps)
+        else:
+            model.set_eval_steps(model.cfg.rcot_eval_steps)
+
         comp_ds = {
             "n_seeds": ds["n_seeds"],
             "depths": ds["depths"],
@@ -270,21 +286,34 @@ def run_litmus_suite(
             "best_depth": ds["best_depth"],
             "depth_hook": ds["depth_hook"],
             "slow_weights_invariant": ds["slow_weights_invariant"],
+            "weight_sha256_unchanged": ds["weight_sha256_unchanged"],
             "weights_sha256": ds["weights_sha256_after"],
             "by_depth": {str(r): _compact_round(_enrich_eval_stats(v)) for r, v in ds["by_depth"].items()},
             "vs_base": {str(r): v for r, v in ds["vs_base"].items()},
+            "vs_r0": {str(r): v for r, v in ds.get("vs_r0", {}).items()},
+            "vs_r1": {str(r): v for r, v in ds.get("vs_r1", {}).items()},
             "wall_time_s": ds["wall_time_s"],
         }
         report["litmus2_depth_scaling"][label] = comp_ds
-        print(f"  [{label:<10} | hook={ds['depth_hook']} | best_R={ds['best_depth']} | sha_ok={ds['slow_weights_invariant']}]", flush=True)
+        base_r = ds["base_depth"]
+        print(
+            f"  [{label:<10} | hook={ds['depth_hook']} | best_R={ds['best_depth']} | sha_ok={ds['slow_weights_invariant']}]",
+            flush=True,
+        )
         for r in ds["depths"]:
             rv = ds["by_depth"][r]
             delta_s = ""
             if r in ds["vs_base"]:
                 vb = ds["vs_base"][r]
                 delta_s = (
-                    f" | vs R=1: ΔA1={vb['act1_clear']['delta']*100:+5.1f}pp (p={vb['act1_clear']['mcnemar_p']:.4f}), "
+                    f" | vs R={base_r}: ΔA1={vb['act1_clear']['delta']*100:+5.1f}pp (p={vb['act1_clear']['mcnemar_p']:.4f}), "
                     f"ΔFl={vb['floor']['mean_delta']:+.2f} (z={vb['floor']['z_score']:+.2f})"
+                )
+            if base_r == 0 and r in ds.get("vs_r1", {}) and r > 1:
+                v1 = ds["vs_r1"][r]
+                delta_s += (
+                    f" | vs R=1: ΔA1={v1['act1_clear']['delta']*100:+5.1f}pp, "
+                    f"ΔFl={v1['floor']['mean_delta']:+.2f} (z={v1['floor']['z_score']:+.2f})"
                 )
             print(
                 f"    R={r}: WR={rv['win_rate']*100:4.1f}% | A1={rv['act1_clear']*100:5.1f}% | "
@@ -293,80 +322,81 @@ def run_litmus_suite(
                 flush=True,
             )
 
-    print("\n================ [LITMUS 3A] ZERO-BACKPROP TTA: A0 -> A10 ================", flush=True)
-    for label, (arch, model, _) in loaded_models.items():
-        tta = evaluate_zero_backprop_tta(
-            model,
-            tta_seeds,
-            n_rounds=tta_rounds,
-            ascension=10,
-            perturbation="none",
-            device=device,
-            batch_size=batch_size,
-            use_bf16=use_bf16,
-        )
-        report["litmus3a_a10_tta"][label] = _compact_tta(tta)
-        r1, rl, cmp = tta["round1"], tta["round_last"], tta["round1_vs_last"]
-        print(
-            f"  [{label:<10} | A10 TTA | sha_ok={tta['slow_weights_invariant']}] "
-            f"R1: A1={r1['act1_clear']*100:5.1f}% Fl={r1['mean_floor']:5.2f} -> "
-            f"R{tta_rounds}: A1={rl['act1_clear']*100:5.1f}% Fl={rl['mean_floor']:5.2f} | "
-            f"ΔA1={cmp['act1_clear']['delta']*100:+5.1f}pp (p={cmp['act1_clear']['mcnemar_p']:.4f}) "
-            f"ΔFl={cmp['floor']['mean_delta']:+.2f} (z={cmp['floor']['z_score']:+.2f})",
-            flush=True,
-        )
+    if not level3_only:
+        print("\n================ [LITMUS 3A] ZERO-BACKPROP TTA: A0 -> A10 ================", flush=True)
+        for label, (arch, model, _) in loaded_models.items():
+            tta = evaluate_zero_backprop_tta(
+                model,
+                tta_seeds,
+                n_rounds=tta_rounds,
+                ascension=10,
+                perturbation="none",
+                device=device,
+                batch_size=batch_size,
+                use_bf16=use_bf16,
+            )
+            report["litmus3a_a10_tta"][label] = _compact_tta(tta)
+            r1, rl, cmp = tta["round1"], tta["round_last"], tta["round1_vs_last"]
+            print(
+                f"  [{label:<10} | A10 TTA | sha_ok={tta['slow_weights_invariant']}] "
+                f"R1: A1={r1['act1_clear']*100:5.1f}% Fl={r1['mean_floor']:5.2f} -> "
+                f"R{tta_rounds}: A1={rl['act1_clear']*100:5.1f}% Fl={rl['mean_floor']:5.2f} | "
+                f"ΔA1={cmp['act1_clear']['delta']*100:+5.1f}pp (p={cmp['act1_clear']['mcnemar_p']:.4f}) "
+                f"ΔFl={cmp['floor']['mean_delta']:+.2f} (z={cmp['floor']['z_score']:+.2f})",
+                flush=True,
+            )
 
-    print("\n================ [LITMUS 3B] ZERO-BACKPROP TTA: CARD-ID PERMUTATION ================", flush=True)
-    for label, (arch, model, _) in loaded_models.items():
-        tta = evaluate_zero_backprop_tta(
-            model,
-            tta_seeds,
-            n_rounds=tta_rounds,
-            ascension=0,
-            perturbation="permute_cards",
-            perturb_frac=1.0,
-            perturb_seed=2026,
-            device=device,
-            batch_size=batch_size,
-            use_bf16=use_bf16,
-        )
-        report["litmus3b_permute_cards_tta"][label] = _compact_tta(tta)
-        r1, rl, cmp = tta["round1"], tta["round_last"], tta["round1_vs_last"]
-        print(
-            f"  [{label:<10} | PERMUTE | sha_ok={tta['slow_weights_invariant']}] "
-            f"R1: A1={r1['act1_clear']*100:5.1f}% Fl={r1['mean_floor']:5.2f} -> "
-            f"R{tta_rounds}: A1={rl['act1_clear']*100:5.1f}% Fl={rl['mean_floor']:5.2f} | "
-            f"ΔA1={cmp['act1_clear']['delta']*100:+5.1f}pp (p={cmp['act1_clear']['mcnemar_p']:.4f}) "
-            f"ΔFl={cmp['floor']['mean_delta']:+.2f} (z={cmp['floor']['z_score']:+.2f})",
-            flush=True,
-        )
+        print("\n================ [LITMUS 3B] ZERO-BACKPROP TTA: CARD-ID PERMUTATION ================", flush=True)
+        for label, (arch, model, _) in loaded_models.items():
+            tta = evaluate_zero_backprop_tta(
+                model,
+                tta_seeds,
+                n_rounds=tta_rounds,
+                ascension=0,
+                perturbation="permute_cards",
+                perturb_frac=1.0,
+                perturb_seed=2026,
+                device=device,
+                batch_size=batch_size,
+                use_bf16=use_bf16,
+            )
+            report["litmus3b_permute_cards_tta"][label] = _compact_tta(tta)
+            r1, rl, cmp = tta["round1"], tta["round_last"], tta["round1_vs_last"]
+            print(
+                f"  [{label:<10} | PERMUTE | sha_ok={tta['slow_weights_invariant']}] "
+                f"R1: A1={r1['act1_clear']*100:5.1f}% Fl={r1['mean_floor']:5.2f} -> "
+                f"R{tta_rounds}: A1={rl['act1_clear']*100:5.1f}% Fl={rl['mean_floor']:5.2f} | "
+                f"ΔA1={cmp['act1_clear']['delta']*100:+5.1f}pp (p={cmp['act1_clear']['mcnemar_p']:.4f}) "
+                f"ΔFl={cmp['floor']['mean_delta']:+.2f} (z={cmp['floor']['z_score']:+.2f})",
+                flush=True,
+            )
 
-    print("\n================ [LITMUS 3C] ZERO-BACKPROP TTA: OOV CARDS (50% MASKED) ================", flush=True)
-    for label, (arch, model, _) in loaded_models.items():
-        tta = evaluate_zero_backprop_tta(
-            model,
-            tta_seeds,
-            n_rounds=tta_rounds,
-            ascension=0,
-            perturbation="oov_cards",
-            perturb_frac=0.5,
-            perturb_seed=2026,
-            device=device,
-            batch_size=batch_size,
-            use_bf16=use_bf16,
-        )
-        report["litmus3c_oov_cards_tta"][label] = _compact_tta(tta)
-        r1, rl, cmp = tta["round1"], tta["round_last"], tta["round1_vs_last"]
-        print(
-            f"  [{label:<10} | OOV 50% | sha_ok={tta['slow_weights_invariant']}] "
-            f"R1: A1={r1['act1_clear']*100:5.1f}% Fl={r1['mean_floor']:5.2f} -> "
-            f"R{tta_rounds}: A1={rl['act1_clear']*100:5.1f}% Fl={rl['mean_floor']:5.2f} | "
-            f"ΔA1={cmp['act1_clear']['delta']*100:+5.1f}pp (p={cmp['act1_clear']['mcnemar_p']:.4f}) "
-            f"ΔFl={cmp['floor']['mean_delta']:+.2f} (z={cmp['floor']['z_score']:+.2f})",
-            flush=True,
-        )
+        print("\n================ [LITMUS 3C] ZERO-BACKPROP TTA: OOV CARDS (50% MASKED) ================", flush=True)
+        for label, (arch, model, _) in loaded_models.items():
+            tta = evaluate_zero_backprop_tta(
+                model,
+                tta_seeds,
+                n_rounds=tta_rounds,
+                ascension=0,
+                perturbation="oov_cards",
+                perturb_frac=0.5,
+                perturb_seed=2026,
+                device=device,
+                batch_size=batch_size,
+                use_bf16=use_bf16,
+            )
+            report["litmus3c_oov_cards_tta"][label] = _compact_tta(tta)
+            r1, rl, cmp = tta["round1"], tta["round_last"], tta["round1_vs_last"]
+            print(
+                f"  [{label:<10} | OOV 50% | sha_ok={tta['slow_weights_invariant']}] "
+                f"R1: A1={r1['act1_clear']*100:5.1f}% Fl={r1['mean_floor']:5.2f} -> "
+                f"R{tta_rounds}: A1={rl['act1_clear']*100:5.1f}% Fl={rl['mean_floor']:5.2f} | "
+                f"ΔA1={cmp['act1_clear']['delta']*100:+5.1f}pp (p={cmp['act1_clear']['mcnemar_p']:.4f}) "
+                f"ΔFl={cmp['floor']['mean_delta']:+.2f} (z={cmp['floor']['z_score']:+.2f})",
+                flush=True,
+            )
 
-    print("\n================ [LITMUS 4] CAUSAL COMPONENT ABLATIONS ================", flush=True)
+    print("\n================ [LITMUS 4] CAUSAL COMPONENT ABLATIONS & PLAN OVERRIDE ================", flush=True)
     for label, (arch, model, _) in loaded_models.items():
         if model.cfg.use_world_model and model.wm_planner is not None:
             abl: dict[str, Any] = {}
@@ -387,22 +417,20 @@ def run_litmus_suite(
                 "fast_off": _compact_round(res_no_fast),
                 "fast_on_vs_off": paired_comparison_stats(res_no_fast, base_a0, check_seeds=True),
             }
-            # 3) Fast dynamics ON vs OFF under Card-ID Permutation (100 seeds, 3 rounds)
-            model.set_fast_scale(0.0)
-            tta_perm_off = evaluate_zero_backprop_tta(
-                model, tta_seeds, n_rounds=tta_rounds, ascension=0,
-                perturbation="permute_cards", perturb_frac=1.0, perturb_seed=2026,
-                device=device, batch_size=batch_size, use_bf16=use_bf16,
-            )
-            model.set_fast_scale(1.0)
-            abl["permute_fast_off"] = _compact_tta(tta_perm_off)
+            if not level3_only:
+                # 3) Fast dynamics ON vs OFF under Card-ID Permutation (100 seeds, 3 rounds)
+                model.set_fast_scale(0.0)
+                tta_perm_off = evaluate_zero_backprop_tta(
+                    model, tta_seeds, n_rounds=tta_rounds, ascension=0,
+                    perturbation="permute_cards", perturb_frac=1.0, perturb_seed=2026,
+                    device=device, batch_size=batch_size, use_bf16=use_bf16,
+                )
+                model.set_fast_scale(1.0)
+                abl["permute_fast_off"] = _compact_tta(tta_perm_off)
             abl["learned_plan_scale"] = float(2.0 * torch.tanh(0.5 * model.wm_planner.plan_scale.detach()).item())
             abl["learned_fast_gain"] = float(model.wm_planner.fast_gain.detach().item())
 
-            # 4) Forced Test-Time Imagination (`plan_override = 0.5, 1.0`) — isolates whether
-            #    the learned world model (`dp_r2`, `dz_cos`) and closed-form fast dynamics
-            #    help on stationary A0 or OOD Card-ID Permutation even if PPO annealed `plan_scale -> 0`.
-            #    Zero parameter modification (`plan_override` is non-persistent buffer, SHA-256 unchanged!).
+            # 4) Forced Test-Time Imagination (`plan_override = 0.5, 1.0`)
             forced_a0: dict[str, Any] = {}
             forced_permute: dict[str, Any] = {}
             for ps_val in (0.5, 1.0):
@@ -416,40 +444,42 @@ def run_litmus_suite(
                     "metrics": _compact_round(res_ps_a0),
                     "vs_default": paired_comparison_stats(base_a0, res_ps_a0, check_seeds=True),
                 }
-                tta_perm_fast_on = evaluate_zero_backprop_tta(
-                    model, tta_seeds, n_rounds=tta_rounds, ascension=0,
-                    perturbation="permute_cards", perturb_frac=1.0, perturb_seed=2026,
-                    device=device, batch_size=batch_size, use_bf16=use_bf16,
-                )
-                model.set_fast_scale(0.0)
-                tta_perm_fast_off = evaluate_zero_backprop_tta(
-                    model, tta_seeds, n_rounds=tta_rounds, ascension=0,
-                    perturbation="permute_cards", perturb_frac=1.0, perturb_seed=2026,
-                    device=device, batch_size=batch_size, use_bf16=use_bf16,
-                )
-                model.set_fast_scale(1.0)
-                forced_permute[ps_key] = {
-                    "fast_on": _compact_tta(tta_perm_fast_on),
-                    "fast_off": _compact_tta(tta_perm_fast_off),
-                    "round_last_fast_on_vs_off": paired_comparison_stats(
-                        tta_perm_fast_off["round_last"], tta_perm_fast_on["round_last"], check_seeds=True
-                    ),
-                }
-                p_on_r1 = tta_perm_fast_on["round1"]
-                p_on_rl = tta_perm_fast_on["round_last"]
-                p_off_rl = tta_perm_fast_off["round_last"]
-                c_fast = forced_permute[ps_key]["round_last_fast_on_vs_off"]
-                print(
-                    f"    [plan_override={ps_key}] A0: A1={res_ps_a0['act1_clear']*100:5.1f}% Fl={res_ps_a0['mean_floor']:5.2f} | "
-                    f"PERMUTE fast=ON: R1 Fl={p_on_r1['mean_floor']:5.2f} -> R{tta_rounds} Fl={p_on_rl['mean_floor']:5.2f} "
-                    f"(vs fast=OFF R{tta_rounds} Fl={p_off_rl['mean_floor']:5.2f}, "
-                    f"ΔFl={c_fast['floor']['mean_delta']:+.2f}, z={c_fast['floor']['z_score']:+.2f})",
-                    flush=True,
-                )
+                if not level3_only:
+                    tta_perm_fast_on = evaluate_zero_backprop_tta(
+                        model, tta_seeds, n_rounds=tta_rounds, ascension=0,
+                        perturbation="permute_cards", perturb_frac=1.0, perturb_seed=2026,
+                        device=device, batch_size=batch_size, use_bf16=use_bf16,
+                    )
+                    model.set_fast_scale(0.0)
+                    tta_perm_fast_off = evaluate_zero_backprop_tta(
+                        model, tta_seeds, n_rounds=tta_rounds, ascension=0,
+                        perturbation="permute_cards", perturb_frac=1.0, perturb_seed=2026,
+                        device=device, batch_size=batch_size, use_bf16=use_bf16,
+                    )
+                    model.set_fast_scale(1.0)
+                    forced_permute[ps_key] = {
+                        "fast_on": _compact_tta(tta_perm_fast_on),
+                        "fast_off": _compact_tta(tta_perm_fast_off),
+                        "round_last_fast_on_vs_off": paired_comparison_stats(
+                            tta_perm_fast_off["round_last"], tta_perm_fast_on["round_last"], check_seeds=True
+                        ),
+                    }
+                    p_on_r1 = tta_perm_fast_on["round1"]
+                    p_on_rl = tta_perm_fast_on["round_last"]
+                    p_off_rl = tta_perm_fast_off["round_last"]
+                    c_fast = forced_permute[ps_key]["round_last_fast_on_vs_off"]
+                    print(
+                        f"    [plan_override={ps_key}] A0: A1={res_ps_a0['act1_clear']*100:5.1f}% Fl={res_ps_a0['mean_floor']:5.2f} | "
+                        f"PERMUTE fast=ON: R1 Fl={p_on_r1['mean_floor']:5.2f} -> R{tta_rounds} Fl={p_on_rl['mean_floor']:5.2f} "
+                        f"(vs fast=OFF R{tta_rounds} Fl={p_off_rl['mean_floor']:5.2f}, "
+                        f"ΔFl={c_fast['floor']['mean_delta']:+.2f}, z={c_fast['floor']['z_score']:+.2f})",
+                        flush=True,
+                    )
             model.set_plan_override(None)
             model.set_fast_scale(1.0)
             abl["forced_imag_a0"] = forced_a0
-            abl["forced_imag_permute"] = forced_permute
+            if forced_permute:
+                abl["forced_imag_permute"] = forced_permute
 
             report["litmus4_causal_ablations"][label] = abl
             dp = abl["a0_plan_on_vs_off"]["plan_on_vs_off"]
@@ -461,6 +491,75 @@ def run_litmus_suite(
                 f"Fast ON-OFF: ΔA1={df['act1_clear']['delta']*100:+5.1f}pp ΔFl={df['floor']['mean_delta']:+.2f} (z={df['floor']['z_score']:+.2f})",
                 flush=True,
             )
+
+        elif (model.cfg.use_lwm_search and model.lwm_planner is not None) or (
+            model.cfg.use_tcr and model.tcr_trunk is not None
+        ):
+            base_a0 = a0_full[label]
+            sha_before = model_weights_sha256(model)
+            abl_l3: dict[str, Any] = {}
+            if model.lwm_planner is not None:
+                abl_l3["learned_plan_scale"] = float(model.lwm_planner.eff_plan_scale().detach().item())
+                abl_l3["learned_phys_scale"] = float(model.lwm_planner.eff_phys_scale().detach().item())
+                abl_l3["learned_gamma_imag"] = float(model.lwm_planner.eff_gamma().detach().item())
+            else:
+                assert model.tcr_trunk is not None
+                abl_l3["learned_plan_scale"] = float(
+                    2.0 * torch.tanh(0.5 * model.tcr_trunk.plan_scale.detach()).item()
+                )
+
+            plan_sweep: dict[str, Any] = {}
+            try:
+                for ps_val in (0.0, 0.25, 0.5, 1.0):
+                    ps_key = f"{ps_val:.2f}"
+                    model.set_plan_override(ps_val)
+                    res_ps = _eval_single_round_a0(
+                        model, a0_seeds, device=device, batch_size=batch_size, use_bf16=use_bf16
+                    )
+                    cmp_ps = paired_comparison_stats(base_a0, res_ps, check_seeds=True)
+                    plan_sweep[ps_key] = {
+                        "metrics": _compact_round(res_ps),
+                        "vs_default": cmp_ps,
+                    }
+                    print(
+                        f"  [{label:<10} | plan_override={ps_key}] WR={res_ps['win_rate']*100:4.1f}% | "
+                        f"A1={res_ps['act1_clear']*100:5.1f}% (Δ={cmp_ps['act1_clear']['delta']*100:+5.1f}pp) | "
+                        f"Fl={res_ps['mean_floor']:5.2f} (Δ={cmp_ps['floor']['mean_delta']:+.2f}, z={cmp_ps['floor']['z_score']:+.2f})",
+                        flush=True,
+                    )
+                if model.lwm_planner is not None and 4 in depths:
+                    model.set_eval_steps(4)
+                    plan_sweep_r4: dict[str, Any] = {}
+                    for ps_val in (0.5, 1.0):
+                        ps_key = f"{ps_val:.2f}"
+                        model.set_plan_override(ps_val)
+                        res_r4 = _eval_single_round_a0(
+                            model, a0_seeds, device=device, batch_size=batch_size, use_bf16=use_bf16
+                        )
+                        cmp_r4 = paired_comparison_stats(base_a0, res_r4, check_seeds=True)
+                        plan_sweep_r4[ps_key] = {
+                            "metrics": _compact_round(res_r4),
+                            "vs_default": cmp_r4,
+                        }
+                        print(
+                            f"  [{label:<10} | R=4 plan_override={ps_key}] WR={res_r4['win_rate']*100:4.1f}% | "
+                            f"A1={res_r4['act1_clear']*100:5.1f}% (Δ={cmp_r4['act1_clear']['delta']*100:+5.1f}pp) | "
+                            f"Fl={res_r4['mean_floor']:5.2f} (Δ={cmp_r4['floor']['mean_delta']:+.2f}, z={cmp_r4['floor']['z_score']:+.2f})",
+                            flush=True,
+                        )
+                    abl_l3["plan_override_sweep_r4"] = plan_sweep_r4
+            finally:
+                model.set_plan_override(None)
+                if model.lwm_planner is not None:
+                    model.set_eval_steps(model.cfg.lwm_eval_steps)
+                elif model.tcr_trunk is not None:
+                    model.set_eval_steps(model.cfg.tcr_eval_steps)
+
+            sha_after = model_weights_sha256(model)
+            assert sha_before == sha_after, f"Slow-weight drift during plan_override sweep for {label}!"
+            abl_l3["plan_override_sweep"] = plan_sweep
+            abl_l3["weight_sha256_unchanged"] = True
+            report["litmus4_causal_ablations"][label] = abl_l3
 
     report["meta"]["total_wall_time_s"] = round(time.perf_counter() - t_all, 1)
     if out_path is not None:
@@ -482,7 +581,29 @@ def _parse_arm_spec(spec: str) -> tuple[str, str, str]:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Real-STS2 Next-Gen Architecture Litmus Evaluation Suite")
-    p.add_argument("--arm", action="append", required=True, help="Arm spec `arch=/path/to/best.pt` or `label:arch=/path`")
+    p.add_argument(
+        "--arm",
+        action="append",
+        default=[],
+        help="Arm spec `arch=/path/to/best.pt` or `label:arch=/path`",
+    )
+    p.add_argument(
+        "--a12-lwm-ckpt",
+        type=str,
+        default=None,
+        help="Convenience flag for Paradigm I `a12_lwm` checkpoint path",
+    )
+    p.add_argument(
+        "--a12-tcr-ckpt",
+        type=str,
+        default=None,
+        help="Convenience flag for Paradigm II `a12_tcr` checkpoint path",
+    )
+    p.add_argument(
+        "--level3-only",
+        action="store_true",
+        help="Run Level-3 suite only: Litmus 1 A0 + EMA0.999 + Litmus 2 depth scaling (R=0/1,2,3,4,6) + plan_override sweep",
+    )
     p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--a0-seeds", type=int, default=200)
     p.add_argument("--tta-seeds", type=int, default=100)
@@ -495,6 +616,13 @@ def main() -> None:
     args = p.parse_args()
 
     arms = [_parse_arm_spec(s) for s in args.arm]
+    if args.a12_lwm_ckpt:
+        arms.append(("a12_lwm", "a12_lwm", args.a12_lwm_ckpt))
+    if args.a12_tcr_ckpt:
+        arms.append(("a12_tcr", "a12_tcr", args.a12_tcr_ckpt))
+    if not arms:
+        p.error("At least one of --arm, --a12-lwm-ckpt, or --a12-tcr-ckpt must be provided")
+
     depths = tuple(int(x.strip()) for x in args.depths.split(",") if x.strip())
     run_litmus_suite(
         arms,
@@ -506,6 +634,7 @@ def main() -> None:
         batch_size=args.batch_size,
         depths=depths,
         use_bf16=not args.no_bf16,
+        level3_only=args.level3_only,
         out_path=Path(args.out),
     )
 
