@@ -1,0 +1,194 @@
+{
+  "gpu": "Tesla T4",
+  "d_model": 256,
+  "n_layers": 6,
+  "n_heads": 4,
+  "batch_size": 2,
+  "profiles": {
+    "transformer_rope": {
+      "512": {
+        "peak_delta_mib": 43.68,
+        "tok_per_s": 6488.3,
+        "latency_ms": 157.82
+      },
+      "1024": {
+        "peak_delta_mib": 52.74,
+        "tok_per_s": 6205.4,
+        "latency_ms": 330.03
+      },
+      "2048": {
+        "peak_delta_mib": 70.68,
+        "tok_per_s": 7041.4,
+        "latency_ms": 581.7
+      },
+      "4096": {
+        "peak_delta_mib": 106.68,
+        "tok_per_s": 7207.9,
+        "latency_ms": 1136.52
+      },
+      "8192": {
+        "peak_delta_mib": 188.96,
+        "tok_per_s": 8348.9,
+        "latency_ms": 1962.4
+      },
+      "16384": {
+        "peak_delta_mib": 367.84,
+        "tok_per_s": 6815.2,
+        "latency_ms": 4808.08
+      },
+      "32768": {
+        "peak_delta_mib": 725.49,
+        "tok_per_s": 4126.9,
+        "latency_ms": 15880.33
+      }
+    },
+    "transformer_swa": {
+      "512": {
+        "peak_delta_mib": 36.35,
+        "tok_per_s": 7993.3,
+        "latency_ms": 128.11
+      },
+      "1024": {
+        "peak_delta_mib": 36.35,
+        "tok_per_s": 7451.7,
+        "latency_ms": 274.84
+      },
+      "2048": {
+        "peak_delta_mib": 36.35,
+        "tok_per_s": 7064.6,
+        "latency_ms": 579.79
+      },
+      "4096": {
+        "peak_delta_mib": 36.35,
+        "tok_per_s": 7349.6,
+        "latency_ms": 1114.62
+      },
+      "8192": {
+        "peak_delta_mib": 36.35,
+        "tok_per_s": 7285.5,
+        "latency_ms": 2248.85
+      },
+      "16384": {
+        "peak_delta_mib": 36.35,
+        "tok_per_s": 6941.9,
+        "latency_ms": 4720.32
+      },
+      "32768": {
+        "peak_delta_mib": 36.35,
+        "tok_per_s": 7056.5,
+        "latency_ms": 9287.31
+      }
+    },
+    "gdn_fla_hybrid": {
+      "512": {
+        "peak_delta_mib": 35.94,
+        "tok_per_s": 4387.3,
+        "latency_ms": 233.4
+      },
+      "1024": {
+        "peak_delta_mib": 35.94,
+        "tok_per_s": 5027.6,
+        "latency_ms": 407.35
+      },
+      "2048": {
+        "peak_delta_mib": 35.94,
+        "tok_per_s": 4698.4,
+        "latency_ms": 871.79
+      },
+      "4096": {
+        "peak_delta_mib": 35.94,
+        "tok_per_s": 4507.3,
+        "latency_ms": 1817.49
+      },
+      "8192": {
+        "peak_delta_mib": 35.94,
+        "tok_per_s": 4900.9,
+        "latency_ms": 3343.03
+      },
+      "16384": {
+        "peak_delta_mib": 35.94,
+        "tok_per_s": 4921.1,
+        "latency_ms": 6658.67
+      },
+      "32768": {
+        "peak_delta_mib": 35.94,
+        "tok_per_s": 5173.6,
+        "latency_ms": 12667.47
+      }
+    },
+    "tri_memory": {
+      "512": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 4539.7,
+        "latency_ms": 225.56
+      },
+      "1024": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 4665.8,
+        "latency_ms": 438.94
+      },
+      "2048": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 4427.6,
+        "latency_ms": 925.11
+      },
+      "4096": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 4627.2,
+        "latency_ms": 1770.41
+      },
+      "8192": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 4508.2,
+        "latency_ms": 3634.28
+      },
+      "16384": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 4605.9,
+        "latency_ms": 7114.39
+      },
+      "32768": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 4268.6,
+        "latency_ms": 15353.14
+      }
+    },
+    "tri_memory_v2": {
+      "512": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 3874.3,
+        "latency_ms": 264.31
+      },
+      "1024": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 3872.4,
+        "latency_ms": 528.86
+      },
+      "2048": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 3740.7,
+        "latency_ms": 1094.97
+      },
+      "4096": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 3490.7,
+        "latency_ms": 2346.84
+      },
+      "8192": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 3796.2,
+        "latency_ms": 4315.88
+      },
+      "16384": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 3659.5,
+        "latency_ms": 8954.24
+      },
+      "32768": {
+        "peak_delta_mib": 38.93,
+        "tok_per_s": 3674.9,
+        "latency_ms": 17833.44
+      }
+    }
+  }
+}

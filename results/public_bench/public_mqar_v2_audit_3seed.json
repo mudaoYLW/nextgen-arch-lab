@@ -1,0 +1,780 @@
+{
+  "config": {
+    "mode": "mqar",
+    "models": "gdn_fla,gdn_fla_hybrid,tri_memory_no_epi,tri_memory,tri_memory@M=32,tri_memory_v2,tri_memory_v2@M=32,tri_memory_v2@M=32@cons",
+    "d_model": 128,
+    "n_layers": 4,
+    "n_heads": 4,
+    "window_size": 32,
+    "chunk_size": 32,
+    "epi_bank_size": 96,
+    "vocab_size": 1024,
+    "seq_len": 128,
+    "num_kv_pairs": 32,
+    "random_filler": false,
+    "extrap": "512:48,2048:64",
+    "steps": 2500,
+    "batch_size": 64,
+    "lr": 0.003,
+    "lr_sweep": "1e-3,3e-3",
+    "sweep_steps": 600,
+    "seeds": "42,123,777",
+    "eval_batches": 16,
+    "no_compile": true,
+    "no_bf16": false,
+    "device": "auto",
+    "out": "/content/v2_out/public_mqar_v2_audit_3seed.json"
+  },
+  "chosen_lrs": {
+    "gdn_fla": 0.003,
+    "gdn_fla_hybrid": 0.001,
+    "tri_memory_no_epi": 0.001,
+    "tri_memory": 0.003,
+    "tri_memory@M=32": 0.003,
+    "tri_memory_v2": 0.001,
+    "tri_memory_v2@M=32": 0.001,
+    "tri_memory_v2@M=32@cons": 0.001
+  },
+  "lr_sweep": {
+    "gdn_fla": {
+      "1e-03": 0.0009,
+      "3e-03": 0.001
+    },
+    "gdn_fla_hybrid": {
+      "1e-03": 0.0055,
+      "3e-03": 0.0017
+    },
+    "tri_memory_no_epi": {
+      "1e-03": 0.0071,
+      "3e-03": 0.0012
+    },
+    "tri_memory": {
+      "1e-03": 0.2473,
+      "3e-03": 0.8904
+    },
+    "tri_memory@M=32": {
+      "1e-03": 0.2103,
+      "3e-03": 0.5199
+    },
+    "tri_memory_v2": {
+      "1e-03": 0.0168,
+      "3e-03": 0.0032
+    },
+    "tri_memory_v2@M=32": {
+      "1e-03": 0.017,
+      "3e-03": 0.0033
+    },
+    "tri_memory_v2@M=32@cons": {
+      "1e-03": 0.0184,
+      "3e-03": 0.0033
+    }
+  },
+  "results": [
+    {
+      "arch": "gdn_fla",
+      "base_arch": "gdn_fla",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 986400,
+      "params_non_emb": 855328,
+      "lr": 0.003,
+      "seed": 42,
+      "steps": 2500,
+      "train_s": 148.9,
+      "metrics": {
+        "id_acc": 0.00146484375,
+        "id_retain_acc": 0.00146484375,
+        "ext_T512_kv48_acc": 0.0016276041666666667,
+        "ext_T512_kv48_retain_acc": 0.0016276041666666667,
+        "ext_T2048_kv64_acc": 0.001708984375,
+        "ext_T2048_kv64_retain_acc": 0.001708984375
+      }
+    },
+    {
+      "arch": "gdn_fla_hybrid",
+      "base_arch": "gdn_fla_hybrid",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 981328,
+      "params_non_emb": 850256,
+      "lr": 0.001,
+      "seed": 42,
+      "steps": 2500,
+      "train_s": 125.0,
+      "metrics": {
+        "id_acc": 0.95965576171875,
+        "id_retain_acc": 0.95965576171875,
+        "ext_T512_kv48_acc": 0.7734375,
+        "ext_T512_kv48_retain_acc": 0.7734375,
+        "ext_T2048_kv64_acc": 0.58349609375,
+        "ext_T2048_kv64_retain_acc": 0.58349609375
+      }
+    },
+    {
+      "arch": "tri_memory_no_epi",
+      "base_arch": "tri_memory_no_epi",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.001,
+      "seed": 42,
+      "steps": 2500,
+      "train_s": 151.2,
+      "metrics": {
+        "id_acc": 0.8740234375,
+        "id_retain_acc": 0.8740234375,
+        "ext_T512_kv48_acc": 0.25244140625,
+        "ext_T512_kv48_retain_acc": 0.25244140625,
+        "ext_T2048_kv64_acc": 0.048095703125,
+        "ext_T2048_kv64_retain_acc": 0.048095703125
+      }
+    },
+    {
+      "arch": "tri_memory",
+      "base_arch": "tri_memory",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.003,
+      "seed": 42,
+      "steps": 2500,
+      "train_s": 172.8,
+      "metrics": {
+        "id_acc": 0.989501953125,
+        "id_retain_acc": 0.989501953125,
+        "ext_T512_kv48_acc": 0.986328125,
+        "ext_T512_kv48_retain_acc": 0.986328125,
+        "ext_T2048_kv64_acc": 0.793701171875,
+        "ext_T2048_kv64_retain_acc": 0.793701171875
+      }
+    },
+    {
+      "arch": "tri_memory@M=32",
+      "base_arch": "tri_memory",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.003,
+      "seed": 42,
+      "steps": 2500,
+      "train_s": 171.7,
+      "metrics": {
+        "id_acc": 0.5775146484375,
+        "id_retain_acc": 0.5775146484375,
+        "ext_T512_kv48_acc": 0.4075520833333333,
+        "ext_T512_kv48_retain_acc": 0.4075520833333333,
+        "ext_T2048_kv64_acc": 0.3017578125,
+        "ext_T2048_kv64_retain_acc": 0.3017578125
+      }
+    },
+    {
+      "arch": "tri_memory_v2",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 42,
+      "steps": 2500,
+      "train_s": 191.7,
+      "metrics": {
+        "id_acc": 1.0,
+        "id_retain_acc": 1.0,
+        "ext_T512_kv48_acc": 0.8992513020833334,
+        "ext_T512_kv48_retain_acc": 0.8992513020833334,
+        "ext_T2048_kv64_acc": 0.854248046875,
+        "ext_T2048_kv64_retain_acc": 0.854248046875
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=32",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 42,
+      "steps": 2500,
+      "train_s": 191.0,
+      "metrics": {
+        "id_acc": 0.99749755859375,
+        "id_retain_acc": 0.99749755859375,
+        "ext_T512_kv48_acc": 0.9427083333333334,
+        "ext_T512_kv48_retain_acc": 0.9427083333333334,
+        "ext_T2048_kv64_acc": 0.8076171875,
+        "ext_T2048_kv64_retain_acc": 0.8076171875
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=32@cons",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 42,
+      "steps": 2500,
+      "train_s": 191.6,
+      "metrics": {
+        "id_acc": 0.99700927734375,
+        "id_retain_acc": 0.99700927734375,
+        "ext_T512_kv48_acc": 0.9544270833333334,
+        "ext_T512_kv48_retain_acc": 0.9544270833333334,
+        "ext_T2048_kv64_acc": 0.826171875,
+        "ext_T2048_kv64_retain_acc": 0.826171875
+      }
+    },
+    {
+      "arch": "gdn_fla",
+      "base_arch": "gdn_fla",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 986400,
+      "params_non_emb": 855328,
+      "lr": 0.003,
+      "seed": 123,
+      "steps": 2500,
+      "train_s": 148.7,
+      "metrics": {
+        "id_acc": 0.00140380859375,
+        "id_retain_acc": 0.00140380859375,
+        "ext_T512_kv48_acc": 0.00146484375,
+        "ext_T512_kv48_retain_acc": 0.00146484375,
+        "ext_T2048_kv64_acc": 0.0008544921875,
+        "ext_T2048_kv64_retain_acc": 0.0008544921875
+      }
+    },
+    {
+      "arch": "gdn_fla_hybrid",
+      "base_arch": "gdn_fla_hybrid",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 981328,
+      "params_non_emb": 850256,
+      "lr": 0.001,
+      "seed": 123,
+      "steps": 2500,
+      "train_s": 126.0,
+      "metrics": {
+        "id_acc": 0.1427001953125,
+        "id_retain_acc": 0.1427001953125,
+        "ext_T512_kv48_acc": 0.07535807291666667,
+        "ext_T512_kv48_retain_acc": 0.07535807291666667,
+        "ext_T2048_kv64_acc": 0.0404052734375,
+        "ext_T2048_kv64_retain_acc": 0.0404052734375
+      }
+    },
+    {
+      "arch": "tri_memory_no_epi",
+      "base_arch": "tri_memory_no_epi",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.001,
+      "seed": 123,
+      "steps": 2500,
+      "train_s": 147.5,
+      "metrics": {
+        "id_acc": 0.84521484375,
+        "id_retain_acc": 0.84521484375,
+        "ext_T512_kv48_acc": 0.15706380208333334,
+        "ext_T512_kv48_retain_acc": 0.15706380208333334,
+        "ext_T2048_kv64_acc": 0.0267333984375,
+        "ext_T2048_kv64_retain_acc": 0.0267333984375
+      }
+    },
+    {
+      "arch": "tri_memory",
+      "base_arch": "tri_memory",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.003,
+      "seed": 123,
+      "steps": 2500,
+      "train_s": 170.2,
+      "metrics": {
+        "id_acc": 0.9998779296875,
+        "id_retain_acc": 0.9998779296875,
+        "ext_T512_kv48_acc": 0.9964192708333334,
+        "ext_T512_kv48_retain_acc": 0.9964192708333334,
+        "ext_T2048_kv64_acc": 0.805908203125,
+        "ext_T2048_kv64_retain_acc": 0.805908203125
+      }
+    },
+    {
+      "arch": "tri_memory@M=32",
+      "base_arch": "tri_memory",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.003,
+      "seed": 123,
+      "steps": 2500,
+      "train_s": 169.3,
+      "metrics": {
+        "id_acc": 0.58349609375,
+        "id_retain_acc": 0.58349609375,
+        "ext_T512_kv48_acc": 0.41552734375,
+        "ext_T512_kv48_retain_acc": 0.41552734375,
+        "ext_T2048_kv64_acc": 0.3251953125,
+        "ext_T2048_kv64_retain_acc": 0.3251953125
+      }
+    },
+    {
+      "arch": "tri_memory_v2",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 123,
+      "steps": 2500,
+      "train_s": 191.3,
+      "metrics": {
+        "id_acc": 0.98944091796875,
+        "id_retain_acc": 0.98944091796875,
+        "ext_T512_kv48_acc": 0.9876302083333334,
+        "ext_T512_kv48_retain_acc": 0.9876302083333334,
+        "ext_T2048_kv64_acc": 0.9727783203125,
+        "ext_T2048_kv64_retain_acc": 0.9727783203125
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=32",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 123,
+      "steps": 2500,
+      "train_s": 204.4,
+      "metrics": {
+        "id_acc": 0.98040771484375,
+        "id_retain_acc": 0.98040771484375,
+        "ext_T512_kv48_acc": 0.9072265625,
+        "ext_T512_kv48_retain_acc": 0.9072265625,
+        "ext_T2048_kv64_acc": 0.77001953125,
+        "ext_T2048_kv64_retain_acc": 0.77001953125
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=32@cons",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 123,
+      "steps": 2500,
+      "train_s": 191.4,
+      "metrics": {
+        "id_acc": 0.98187255859375,
+        "id_retain_acc": 0.98187255859375,
+        "ext_T512_kv48_acc": 0.89794921875,
+        "ext_T512_kv48_retain_acc": 0.89794921875,
+        "ext_T2048_kv64_acc": 0.7625732421875,
+        "ext_T2048_kv64_retain_acc": 0.7625732421875
+      }
+    },
+    {
+      "arch": "gdn_fla",
+      "base_arch": "gdn_fla",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 986400,
+      "params_non_emb": 855328,
+      "lr": 0.003,
+      "seed": 777,
+      "steps": 2500,
+      "train_s": 148.2,
+      "metrics": {
+        "id_acc": 0.68115234375,
+        "id_retain_acc": 0.68115234375,
+        "ext_T512_kv48_acc": 0.4039713541666667,
+        "ext_T512_kv48_retain_acc": 0.4039713541666667,
+        "ext_T2048_kv64_acc": 0.2515869140625,
+        "ext_T2048_kv64_retain_acc": 0.2515869140625
+      }
+    },
+    {
+      "arch": "gdn_fla_hybrid",
+      "base_arch": "gdn_fla_hybrid",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 981328,
+      "params_non_emb": 850256,
+      "lr": 0.001,
+      "seed": 777,
+      "steps": 2500,
+      "train_s": 125.6,
+      "metrics": {
+        "id_acc": 0.60797119140625,
+        "id_retain_acc": 0.60797119140625,
+        "ext_T512_kv48_acc": 0.3175455729166667,
+        "ext_T512_kv48_retain_acc": 0.3175455729166667,
+        "ext_T2048_kv64_acc": 0.218994140625,
+        "ext_T2048_kv64_retain_acc": 0.218994140625
+      }
+    },
+    {
+      "arch": "tri_memory_no_epi",
+      "base_arch": "tri_memory_no_epi",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.001,
+      "seed": 777,
+      "steps": 2500,
+      "train_s": 151.1,
+      "metrics": {
+        "id_acc": 0.87158203125,
+        "id_retain_acc": 0.87158203125,
+        "ext_T512_kv48_acc": 0.6153971354166666,
+        "ext_T512_kv48_retain_acc": 0.6153971354166666,
+        "ext_T2048_kv64_acc": 0.4483642578125,
+        "ext_T2048_kv64_retain_acc": 0.4483642578125
+      }
+    },
+    {
+      "arch": "tri_memory",
+      "base_arch": "tri_memory",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.003,
+      "seed": 777,
+      "steps": 2500,
+      "train_s": 172.6,
+      "metrics": {
+        "id_acc": 0.9998779296875,
+        "id_retain_acc": 0.9998779296875,
+        "ext_T512_kv48_acc": 0.998046875,
+        "ext_T512_kv48_retain_acc": 0.998046875,
+        "ext_T2048_kv64_acc": 0.799560546875,
+        "ext_T2048_kv64_retain_acc": 0.799560546875
+      }
+    },
+    {
+      "arch": "tri_memory@M=32",
+      "base_arch": "tri_memory",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "lr": 0.003,
+      "seed": 777,
+      "steps": 2500,
+      "train_s": 170.5,
+      "metrics": {
+        "id_acc": 0.569580078125,
+        "id_retain_acc": 0.569580078125,
+        "ext_T512_kv48_acc": 0.40576171875,
+        "ext_T512_kv48_retain_acc": 0.40576171875,
+        "ext_T2048_kv64_acc": 0.3070068359375,
+        "ext_T2048_kv64_retain_acc": 0.3070068359375
+      }
+    },
+    {
+      "arch": "tri_memory_v2",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 96,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 777,
+      "steps": 2500,
+      "train_s": 193.7,
+      "metrics": {
+        "id_acc": 1.0,
+        "id_retain_acc": 1.0,
+        "ext_T512_kv48_acc": 0.9685872395833334,
+        "ext_T512_kv48_retain_acc": 0.9685872395833334,
+        "ext_T2048_kv64_acc": 0.932373046875,
+        "ext_T2048_kv64_retain_acc": 0.932373046875
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=32",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 777,
+      "steps": 2500,
+      "train_s": 193.7,
+      "metrics": {
+        "id_acc": 0.99688720703125,
+        "id_retain_acc": 0.99688720703125,
+        "ext_T512_kv48_acc": 0.95068359375,
+        "ext_T512_kv48_retain_acc": 0.95068359375,
+        "ext_T2048_kv64_acc": 0.8563232421875,
+        "ext_T2048_kv64_retain_acc": 0.8563232421875
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=32@cons",
+      "base_arch": "tri_memory_v2",
+      "mode": "mqar",
+      "epi_bank_size": 32,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 777,
+      "steps": 2500,
+      "train_s": 193.1,
+      "metrics": {
+        "id_acc": 0.99273681640625,
+        "id_retain_acc": 0.99273681640625,
+        "ext_T512_kv48_acc": 0.9381510416666666,
+        "ext_T512_kv48_retain_acc": 0.9381510416666666,
+        "ext_T2048_kv64_acc": 0.8487548828125,
+        "ext_T2048_kv64_retain_acc": 0.8487548828125
+      }
+    }
+  ],
+  "summary_by_arch": {
+    "gdn_fla": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.003,
+      "params_total": 986400,
+      "params_non_emb": 855328,
+      "epi_bank_size": 96,
+      "mean": {
+        "id_acc": 0.22800699869791666,
+        "id_retain_acc": 0.22800699869791666,
+        "ext_T512_kv48_acc": 0.1356879340277778,
+        "ext_T512_kv48_retain_acc": 0.1356879340277778,
+        "ext_T2048_kv64_acc": 0.084716796875,
+        "ext_T2048_kv64_retain_acc": 0.084716796875
+      },
+      "std": {
+        "id_acc": 0.3924353816083628,
+        "id_retain_acc": 0.3924353816083628,
+        "ext_T512_kv48_acc": 0.23234027150669123,
+        "ext_T512_kv48_retain_acc": 0.23234027150669123,
+        "ext_T2048_kv64_acc": 0.1445143921789526,
+        "ext_T2048_kv64_retain_acc": 0.1445143921789526
+      }
+    },
+    "gdn_fla_hybrid": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.001,
+      "params_total": 981328,
+      "params_non_emb": 850256,
+      "epi_bank_size": 96,
+      "mean": {
+        "id_acc": 0.5701090494791666,
+        "id_retain_acc": 0.5701090494791666,
+        "ext_T512_kv48_acc": 0.3887803819444444,
+        "ext_T512_kv48_retain_acc": 0.3887803819444444,
+        "ext_T2048_kv64_acc": 0.2809651692708333,
+        "ext_T2048_kv64_retain_acc": 0.2809651692708333
+      },
+      "std": {
+        "id_acc": 0.40979172235907735,
+        "id_retain_acc": 0.40979172235907735,
+        "ext_T512_kv48_acc": 0.3544496016955961,
+        "ext_T512_kv48_retain_acc": 0.3544496016955961,
+        "ext_T2048_kv64_acc": 0.2767981504101735,
+        "ext_T2048_kv64_retain_acc": 0.2767981504101735
+      }
+    },
+    "tri_memory_no_epi": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.001,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "epi_bank_size": 96,
+      "mean": {
+        "id_acc": 0.8636067708333334,
+        "id_retain_acc": 0.8636067708333334,
+        "ext_T512_kv48_acc": 0.3416341145833333,
+        "ext_T512_kv48_retain_acc": 0.3416341145833333,
+        "ext_T2048_kv64_acc": 0.17439778645833334,
+        "ext_T2048_kv64_retain_acc": 0.17439778645833334
+      },
+      "std": {
+        "id_acc": 0.0159745845798372,
+        "id_retain_acc": 0.0159745845798372,
+        "ext_T512_kv48_acc": 0.24183437622883022,
+        "ext_T512_kv48_retain_acc": 0.24183437622883022,
+        "ext_T2048_kv64_acc": 0.23750222648446995,
+        "ext_T2048_kv64_retain_acc": 0.23750222648446995
+      }
+    },
+    "tri_memory": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.003,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "epi_bank_size": 96,
+      "mean": {
+        "id_acc": 0.9964192708333334,
+        "id_retain_acc": 0.9964192708333334,
+        "ext_T512_kv48_acc": 0.9935980902777778,
+        "ext_T512_kv48_retain_acc": 0.9935980902777778,
+        "ext_T2048_kv64_acc": 0.7997233072916666,
+        "ext_T2048_kv64_retain_acc": 0.7997233072916666
+      },
+      "std": {
+        "id_acc": 0.005990572861464622,
+        "id_retain_acc": 0.005990572861464622,
+        "ext_T512_kv48_acc": 0.006348351769231811,
+        "ext_T512_kv48_retain_acc": 0.006348351769231811,
+        "ext_T2048_kv64_acc": 0.006105143012210629,
+        "ext_T2048_kv64_retain_acc": 0.006105143012210629
+      }
+    },
+    "tri_memory@M=32": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.003,
+      "params_total": 979248,
+      "params_non_emb": 848176,
+      "epi_bank_size": 32,
+      "mean": {
+        "id_acc": 0.5768636067708334,
+        "id_retain_acc": 0.5768636067708334,
+        "ext_T512_kv48_acc": 0.40961371527777773,
+        "ext_T512_kv48_retain_acc": 0.40961371527777773,
+        "ext_T2048_kv64_acc": 0.3113199869791667,
+        "ext_T2048_kv64_retain_acc": 0.3113199869791667
+      },
+      "std": {
+        "id_acc": 0.0069808140039405945,
+        "id_retain_acc": 0.0069808140039405945,
+        "ext_T512_kv48_acc": 0.005199000155406963,
+        "ext_T512_kv48_retain_acc": 0.005199000155406963,
+        "ext_T2048_kv64_acc": 0.012299656722594851,
+        "ext_T2048_kv64_retain_acc": 0.012299656722594851
+      }
+    },
+    "tri_memory_v2": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.001,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "epi_bank_size": 96,
+      "mean": {
+        "id_acc": 0.9964803059895834,
+        "id_retain_acc": 0.9964803059895834,
+        "ext_T512_kv48_acc": 0.9518229166666666,
+        "ext_T512_kv48_retain_acc": 0.9518229166666666,
+        "ext_T2048_kv64_acc": 0.9197998046875,
+        "ext_T2048_kv64_retain_acc": 0.9197998046875
+      },
+      "std": {
+        "id_acc": 0.006096288853137528,
+        "id_retain_acc": 0.006096288853137528,
+        "ext_T512_kv48_acc": 0.04651332776341936,
+        "ext_T512_kv48_retain_acc": 0.04651332776341936,
+        "ext_T2048_kv64_acc": 0.06025712608995949,
+        "ext_T2048_kv64_retain_acc": 0.06025712608995949
+      }
+    },
+    "tri_memory_v2@M=32": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.001,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "epi_bank_size": 32,
+      "mean": {
+        "id_acc": 0.9915974934895834,
+        "id_retain_acc": 0.9915974934895834,
+        "ext_T512_kv48_acc": 0.9335394965277778,
+        "ext_T512_kv48_retain_acc": 0.9335394965277778,
+        "ext_T2048_kv64_acc": 0.8113199869791666,
+        "ext_T2048_kv64_retain_acc": 0.8113199869791666
+      },
+      "std": {
+        "id_acc": 0.009695436651565638,
+        "id_retain_acc": 0.009695436651565638,
+        "ext_T512_kv48_acc": 0.023133937571045968,
+        "ext_T512_kv48_retain_acc": 0.023133937571045968,
+        "ext_T2048_kv64_acc": 0.043270840913750185,
+        "ext_T2048_kv64_retain_acc": 0.043270840913750185
+      }
+    },
+    "tri_memory_v2@M=32@cons": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.001,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "epi_bank_size": 32,
+      "mean": {
+        "id_acc": 0.99053955078125,
+        "id_retain_acc": 0.99053955078125,
+        "ext_T512_kv48_acc": 0.93017578125,
+        "ext_T512_kv48_retain_acc": 0.93017578125,
+        "ext_T2048_kv64_acc": 0.8125,
+        "ext_T2048_kv64_retain_acc": 0.8125
+      },
+      "std": {
+        "id_acc": 0.007803912211144829,
+        "id_retain_acc": 0.007803912211144829,
+        "ext_T512_kv48_acc": 0.02907130683351838,
+        "ext_T512_kv48_retain_acc": 0.02907130683351838,
+        "ext_T2048_kv64_acc": 0.04468790574323081,
+        "ext_T2048_kv64_retain_acc": 0.04468790574323081
+      }
+    }
+  }
+}

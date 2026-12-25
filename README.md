@@ -6,27 +6,37 @@
 
 ---
 
-## 当前主线成果：Phase 2（Route A — 3 种子公认公开基准实测）
+## 当前主线成果：Phase 3（外部审计全量修复 + `TriMemory-V2` 3 种子实测）
 
-Phase 2 彻底剥离 STS2 领域硬编码与自建“不相交词表”捷径，严格执行 [**`AUDIT_AND_RESET.md`**](AUDIT_AND_RESET.md) 四条铁律（全部 3 训练种子 `42/123/777` `mean ± std`、strict 1-mixer-per-block 等参数量、官方 `fla.layers.GatedDeltaNet` 与 PyTorch FlashAttention SDPA 对照、零夸张叙事）。完整 3 种子实测报告见 [**`docs/15_fair_audit_and_public_benchmarks.md`**](docs/15_fair_audit_and_public_benchmarks.md)，形式化数学推导与 V2 溢出蒸馏预注册设计见 [**`docs/16_trimemory_theory_and_overflow_distillation.md`**](docs/16_trimemory_theory_and_overflow_distillation.md)，全部原始数据归档于 [`results/public_bench/`](results/public_bench/)。
+在完成 Phase 2 后，我们对全仓做了第二轮外部代码与数据审计，逐条确认并修复了 7 项隐蔽缺陷（统一 `gdn_fla` 初始化并新增 `gdn_fla_hybrid`、`tri_memory_no_epi` 与赢家本体 `@M=32/24` 消融、补齐零 `0`-filler 捷径的 `random_filler=True` 考场、强制 `PPL@512` 走 `streaming=True`、WikiText-103 扩训 `3×` 至充分收敛区、多模板 + 未见措辞 Passkey、删除 V2 推理期死参数 `cons_logit`、编写无原子写 Flash 式 Triton System 3 算子以及修复 `conftest.py` 外部克隆兼容）。完整实测与负结果见 [**`docs/17_trimemory_v2_audit_and_results.md`**](docs/17_trimemory_v2_audit_and_results.md)，全部 3 种子原始数据位于 [`results/public_bench/`](results/public_bench/)。
 
-> **Domain 5 代码修复说明**：审计指出的 `src/ruleshift/stream/` 三处基线缺陷（`M1-GDN` 逐 token WY 递推、`M2-Titans` 移除 `/ C` 缩放、统一 GPT-2/LLaMA 初始化）与 `S5` 精确 `30.0%` 噪声均已修复并通过本地单测；鉴于原 Domain 5 本身存在词表 ID 分段，GPU 算力全部投入下列无词表分段的公认公开基准与真实英文语料。
+### 核心 3 种子实测汇总（Tesla T4，FP16，`mean ± std`）
 
-### 公开基准核心 3 种子汇总（Tesla T4，FP16，`mean ± std`）
+#### 1. 充分收敛版真实英文 WikiText-103（`18M / non_emb≈5.15M`，`29.5M tok`，全长强制 `streaming=True`）+ 多模板 Passkey（600 步 SFT）
 
-| 架构 | **Exp 1: Zoology MQAR** (`V=1024`, `ID` / `4×` / `16×`) | **Exp 2: Stateful Overwrite** (`ID` / `4×(1024)` / `stale`) | **Exp 3: WikiText-103** (`18M`, `PPL@512` / `PPL@1024`) | **Exp 3: Passkey Exact** (`512 / 1k / 2k / 4k`, 3 种子均值) | **Exp 3b: `T=32K` 状态显存 & 吞吐** (`B=8`) |
-|---|---|---|---|---|---|
-| `transformer_rope` *($O(T)$)* | `100.0 / 84.6 / 25.2%` | `100.0 / 33.3%` (`7.4%`) | `137.67±0.48` / `132.49±0.92` | `17.7 / 1.0 / 0.0 / 0.0%` | `2,850.8 MiB` (`16.7k/s`) |
-| `transformer_nope` *($O(T)$)* | `41.2 / 11.4 / 8.3%` | — | `203.70±0.51` / `204.01±0.68` | `16.1 / 1.6 / 0.0 / 0.0%` | — |
-| `transformer_swa` *($O(1)$)* | `47.3 / 3.7 / 0.8%` | `0.4 / 0.1%` (`0.1%`) | `135.01±0.73` / `126.62±0.54` | `0.0 / 0.0 / 0.0 / 0.0%` | `45.1 MiB` (`62.5k/s`) |
-| `gdn_fla` *(官方 `fla`, $O(1)$)* | `96.3 / 50.0 / 33.4%` *(3e-3)* | `57.4 / 20.1%` (`0.7%`) | `188.42±9.09` / `179.53±8.65` | `0.0 / 0.0 / 0.0 / 0.0%` | `39.4 MiB` (`32.4k/s`) |
-| `gdn_hybrid` *(同排布对照, $O(1)$)* | `99.4 / 49.0 / 32.7%` | `45.9 / 10.7%` (`0.3%`) | `137.11±0.21` / `129.03±0.15` | `0.0 / 0.0 / 0.0 / 0.0%` | `44.5 MiB` (`37.4k/s`) |
-| **`tri_memory`** *(`SWA+A10`, $O(1)$)* | **`100.0 / 99.5 / 80.4%`** | **`98.1 / 64.3%`** (`0.1%`) | **`134.04±1.36`** / **`125.60±1.26`** | **`66.7 / 66.7 / 65.6 / 66.7%`** *(2/3 种子 97–100%)* | **`54.2 MiB`** (`36.9k/s`) |
-| `tri_memory_wy` *(`SWA+WY+Epi`, $O(1)$)* | `100.0 / 96.7 / 73.9%` | `68.4 / 23.8%` (`0.1%`) | `136.64±0.81` / `128.24±0.81` | `0.0 / 1.0 / 2.1 / 1.0%` | `56.6 MiB` (`28.3k/s`) |
-| `tri_memory_wy@M<kv` *(淘汰压力边界)* | `92.9 / 32.6 / 24.7%` *(`M=32`)* | `39.9 / 9.1%` *(`M=24`)* | — | — | — |
+| 架构 | 预训练吞吐 | `Val PPL@512` ↓ *(`M=256`)* | `Val PPL@1024` ↓ *(`M=256`)* | 见过 4 模板 Passkey `512 / 1k / 2k / 4k` | **未见过 2 模板** Passkey `512 / 1k / 2k / 4k` | `T=32K` 状态显存 *(`B=2`)* |
+|---|---:|---:|---:|---|---|---:|
+| `transformer_rope` *($O(T)$)* | `57.0k/s` | **`60.64 ± 1.47`** | **`56.43 ± 1.83`** | `100.0 / 85.4 / 19.8 / 0.0%` | `83.3 / 38.5 / 4.2 / 0.0%` | `725.5 MiB`* |
+| `transformer_swa` *($O(1)$, $W=64$)* | `55.0k/s` | `65.69 ± 0.51` | `60.36 ± 0.55` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `36.4 MiB` |
+| `gdn_fla_hybrid` *(修复初始化, $O(1)$)* | `46.6k/s` | `65.05 ± 0.42` | `59.57 ± 0.71` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `35.9 MiB` |
+| **`tri_memory_v2`** *(Triton, $O(1)$)* | `28.5k/s` | **`62.89 ± 1.45`** | **`57.53 ± 1.65`** | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`93.8 / 89.1 / 72.9 / 70.8%`** | **`38.9 MiB`** |
 
-- **已验证的优势区间**：当活跃事实数超出线性状态头秩 `d_h` 且未超出情景槽 `M`、或处于零样本长度外推（`4×–16×`）时，`tri_memory` 稳定优于官方 `fla` GDN、同排布 `gdn_hybrid` 与 `RoPE` 全注意力；同时在真实 WikiText-103 语言建模上未损 PPL，在 `T=32K` 下比全注意力省 `52.6×` 状态显存且快 `2.21×`。
-- **已验证的失效边界与代价**：(1) 一旦 `M < kv` 发生容量溢出（`@M=32 / @M=24`），准确率反跌至纯线性 `gdn_hybrid` 之下（训练期 System 3 饿死 System 2）；(2) 当前纯 PyTorch eager 版 `tri_memory` 预训练吞吐（`29.5k tok/s`）比 `transformer_rope`（`51.8k`）慢 `1.76×`，短上下文（`T ≤ 4096`）推理亦落后全注意力；(3) 250 步 Passkey SFT 处于相变拐点（`tri_memory` `s=42` 为 `0% exact / 24–29% digit`，`s=123/777` 为 `96.9–100.0%`），更大参数与 token 规模（`100M+`）及 `SWA + 官方 fla GDN` 对照待后续验证。
+*\*注：最小参考实现每 64 步 `torch.cat` 约使 `RoPE` 显存峰值较静态预分配 KV（`384 MiB` + 激活）高 `~1.8×`，但 `tri_memory_v2` 的 $O(1)$ 常数状态（`38.9 MiB`）在 `32K` 下仍具 `~10×` 以上真实显存优势。*
+
+#### 2. 强制淘汰边界（`M=32 < kv`）与零 `0`-Filler 捷径（`random_filler=True`）MQAR / Overwrite（3 种子，`V=1024`）
+
+| 架构 | **标准 MQAR (`M=96`)** `ID / 4× / 16×` | **标准 MQAR 强制淘汰 (`M=32`)** `ID / 4× / 16×` | **硬 `random_filler=True` MQAR** `ID / 4× / 16×` | **硬 `random_filler=True` Overwrite (`T=256`)** `ID / 4× (stale)` |
+|---|---|---|---|---|
+| `transformer_rope` | *(见 Phase 2: `100/84.6/25.2%`)* | — | `99.1 / 60.3 / 12.5%` | `45.5 / 4.7%` (`26.8%`) |
+| `gdn_fla_hybrid` *(修复初始化)* | `57.0 / 38.9 / 28.1%` | — | `30.3 / 6.3 / 1.5%` | `0.1 / 0.1%` |
+| `tri_memory_no_epi` *(V1 去 Sys3)* | `86.4 / 34.2 / 17.4%` | — | `99.0 / 41.3 / 6.4%` | `0.1 / 0.1%` |
+| `tri_memory` *(V1)* | `99.6 / 99.4 / 80.0%` | `57.7 / 41.0 / 31.1%` | `98.0 / 46.3 / 18.9%` | **`67.8 / 21.7%`** (`3.5%`) *(M=24: `18.1 / 5.7%`)* |
+| **`tri_memory_v2`** *(纯可微 V2)* | **`99.6 / 95.2 / 92.0%`** | **`99.2 / 93.4 / 81.1%`** | **`99.3 / 86.6 / 43.6%`** *(M=32: **`92.5 / 67.2 / 36.3%`**)* | `46.5 / 19.9%` (`21.0%`) *(M=24: `0.2 / 0.1%` — **H2 未通过**)* |
+
+- **已证实的正向证据**：(1) 充分收敛真实英文 WikiText-103（强制 `streaming=True`）上，`tri_memory_v2` 在 3/3 种子均领先修复初始化的 `gdn_fla_hybrid`（`-2.16 / -2.04` PPL）与 `SWA`，且多模板 Passkey 在见过表述 `512..4096`（`16× M`）全达 `100.0 ± 0.0%`、未见新表述 `4096` 仍达 `70.8%`（`RoPE` / `gdn_fla_hybrid` 均为 `0.0%`）；(2) 标准 MQAR 的 `M=32` 淘汰悬崖被纯可微 V2 彻底消除（`31.1% → 81.1%`, `+50.0pp`，无需流式 `@cons` 补丁），零捷径 `random_filler=True` MQAR 上较 V1 提升 `+40.3pp @4× / +24.7pp @16×`；(3) Flash 式 Triton 算子将 System 3 显存削减 `7.40×`、提速 `1.67×`。
+- **明确暴露的未解决短板**：(1) 在更难的 `T=256` `random_filler=True` Overwrite 上，从第 0 步开启静态 `60%` 容量丢弃会推迟/阻断相变（`tri_memory_v2@M=24` 停在 `0.2%`，**H2 未通过**，需后续验证预热退火课程）；(2) System 3 训练 FLOPs 仍为 $O(T^2)$ 且 System 2 尚无融合 Triton WY 内核，完整 18M 预训练速度（`28.5k tok/s`）慢于 `gdn_fla_hybrid`（`46.6k`）与 `RoPE`（`57.0k`）；(3) `100M+` 参数与多亿 token 规模缩放尚未验证。
+
+*(前期 Phase 2 初版公开基准见 [`docs/15_fair_audit_and_public_benchmarks.md`](docs/15_fair_audit_and_public_benchmarks.md)，V2 理论与审计修订预注册见 [`docs/16_trimemory_theory_and_overflow_distillation.md`](docs/16_trimemory_theory_and_overflow_distillation.md)。)*
 
 ---
 
