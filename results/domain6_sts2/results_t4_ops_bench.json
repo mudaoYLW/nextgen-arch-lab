@@ -1,0 +1,56 @@
+{
+  "device": "cuda",
+  "gpu_name": "Tesla T4",
+  "has_triton": true,
+  "use_bf16": false,
+  "delta_op": {
+    "fwd_err": 4.76837158203125e-07,
+    "bwd_err": 0.0001220703125,
+    "ref_ms": 37.711,
+    "op_ms": 1.003,
+    "speedup": 37.6,
+    "ref_peak_mb": 183.1,
+    "op_peak_mb": 158.8
+  },
+  "episodic_op": {
+    "fwd_err": 4.76837158203125e-07,
+    "bwd_err": 0.00390625,
+    "ref_ms": 14.691,
+    "op_ms": 8.625,
+    "speedup": 1.7,
+    "ref_peak_mb": 643.6,
+    "op_peak_mb": 165.3
+  },
+  "e2e_throughput": [
+    {
+      "label": "a10_1m_old_loop_b64",
+      "params": 1062043,
+      "dec_per_s": 966.9,
+      "train_s": 67.8
+    },
+    {
+      "label": "a10_1m_triton_b64",
+      "params": 1062043,
+      "dec_per_s": 981.5,
+      "train_s": 66.8
+    },
+    {
+      "label": "a10_1m_triton_b128",
+      "params": 1062043,
+      "dec_per_s": 1340.0,
+      "train_s": 48.9
+    },
+    {
+      "label": "gdn_1m_triton_b128",
+      "params": 1062043,
+      "dec_per_s": 1453.3,
+      "train_s": 45.1
+    },
+    {
+      "label": "lv6_1m_b128",
+      "params": 1069289,
+      "dec_per_s": 1416.8,
+      "train_s": 46.3
+    }
+  ]
+}

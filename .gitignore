@@ -18,3 +18,7 @@ checkpoints/
 .DS_Store
 .vscode/
 .idea/
+
+# Compiled native extensions & Rust build artifacts
+*.so
+rust/*/target/

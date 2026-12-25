@@ -1,0 +1,26 @@
+[workspace]
+
+[package]
+name = "a10_rs_vec"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone PyO3 + Rayon L3 AsyncPackedVecEnv for Slay the Spire 2 (zero-padding CompactPackedHost)"
+
+[lib]
+name = "a10_rs_vec"
+crate-type = ["cdylib"]
+
+[dependencies]
+sts2-core = { path = "../../../spire-mentor/sts2-rs/crates/sts2-core" }
+sts2-wire = { path = "../../../spire-mentor/sts2-rs/crates/sts2-wire" }
+sts2-e2e = { path = "../../../spire-mentor/sts2-rs/crates/sts2-e2e" }
+pyo3 = { version = "0.24", features = ["abi3-py311", "extension-module"] }
+rayon = "1.10"
+half = "2.7"
+mimalloc = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+panic = "unwind"

@@ -1,16 +1,19 @@
 # ruleshift-lab
 
-> **寻找下一代架构的极速试金石**：聚焦 AI 尚未攻破的双重核心难题——**极少样本发现规律（Few-Shot Rule Induction）** 与 **持续学习不遗忘（Continual Learning without Forgetting）**。
+> **下一代通用智能架构实验室（`A1 → A12` 统一主仓）**：系统探索超越静态 Transformer + PPO 的四大核心难题——**极少样本悟规律**、**零反传持续学习不遗忘**、**测试时思考深度缩放** 与 **规模扩张红利（Scaling Law）**。
+>
+> 📌 **必看总路线图**：[LINEAGE.md](LINEAGE.md) —— 按代际完整记录 `Gen 0 (B0–B4) → Gen 1 (A1–A6) → Gen 1.5 (A7–A10) → Gen 2–3 (真实 STS2 六臂 20M) → Gen 4 (A12)` 的每一次架构假设、实机验证、诚实证伪与迭代取舍。
 
 ---
 
-## 为什么建这个实验室？
+## 为什么建这个实验室？（6 大递进考场：从极速沙盒到真实复杂世界）
 
-当前主流的静态权重架构（Transformer + 纯 PPO）有两个根本死穴：
-1. **样本效率极低**：人类打 5~10 局就能通过“预测 → 惊讶 → 修正”悟出隐藏规则，纯 PPO 往往要靠几十万到几十亿次试错慢慢平均；
-2. **稳定性-可塑性悖论**：所有知识挤在同一套稠密权重里，学新规则（高学习率）就会覆盖老知识（灾难性遗忘），死保老知识（低学习率）又学不动新东西。
+当前主流的静态权重架构（Transformer + 纯 PPO）有三个根本死穴：
+1. **样本效率极低**：人类打几十局就能通过“预测 → 惊讶 → 修正”悟出隐藏规则，纯 PPO 往往要靠数千万到几十亿次试错慢慢平均；
+2. **稳定性-可塑性悖论**：所有知识挤在同一套稠密权重里，学新规则（高学习率）就会覆盖老知识（灾难性遗忘），死保老知识（低学习率）又学不动新东西；
+3. **测试时无法真正“多想几步就更强”**：静态前向把简单和复杂决策用相同算力一把算完，而简单共享循环又只会空转或漂移。
 
-在几十亿参数的大模型或完整 3A 游戏里验证新架构，跑一轮动辄几天，根本试不起错。**`ruleshift-lab`** 把真实卡牌决策抽干水分，造出一个 **单核每秒上万步、半分钟跑完一轮对照实验**、但严格保留多回合延迟因果与组合协同的沙盒 **`RuleShift-Card`**，用来高频证伪与迭代新架构灵感。
+本实验室采用 **“极速抽象沙盒高频证伪（Domain 1–5）→ 100% 真实《杀戮尖塔 2》真刀真枪大考（Domain 6）”** 的双层科研闭环：所有源码、14+ 篇编年实验报告（[`docs/01..14`](docs/)）与全部纯 JSON 实测数据均统一归档于本仓。
 
 ---
 
@@ -68,7 +71,10 @@ uv run python scripts/calibrate_sandbox.py
 > - 等变单实体快权重世界模型 `A7 (EquivariantEntityCDV)` 打穿伽罗瓦域 `mod_multiply` 并横扫领域三（`86.7% @10 / 90.7% @25`）：[docs/08_a7_equivariant_entity_world_model.md](docs/08_a7_equivariant_entity_world_model.md)
 > - 三领域大统一架构 `A8.1 (EquivariantSlotCDV)` 3 种子验证（单一架构零标志横扫 Card / Grid / Seq + 诚实规模化审计）：[docs/09_a8_unified_equivariant_slot_cdv.md](docs/09_a8_unified_equivariant_slot_cdv.md)
 > - 极简可扩展三记忆原语 `A9.2 (DeltaWorldTransformer)` + NVIDIA L4 GPU `400×` 参数扩张定律 (`24K → 9.47M`) & 理论对决实证：[docs/10_a9_scalable_delta_world_transformer.md](docs/10_a9_scalable_delta_world_transformer.md)
-> - **100% 纯 Token 流通用三记忆基座 `A10 (TriMemoryTransformer)` + 领域五 `RuleShift-Stream` `1.2M → 59.4M` (`50×`) L4 缩放定律与流式显存剖析**：[docs/11_a10_pure_token_tri_memory_transformer.md](docs/11_a10_pure_token_tri_memory_transformer.md)
+> - 100% 纯 Token 流通用三记忆基座 `A10 (TriMemoryTransformer)` + 领域五 `RuleShift-Stream` `1.2M → 59.4M` (`50×`) L4 缩放定律与流式显存剖析：[docs/11_a10_pure_token_tri_memory_transformer.md](docs/11_a10_pure_token_tri_memory_transformer.md)
+> - 领域六真实《杀戮尖塔 2》（`sts2_rs`）首轮 1.87M 四臂实测：[docs/12_domain6_sts2_4arm_2m.md](docs/12_domain6_sts2_4arm_2m.md)
+> - 领域六 `1.06M A10` `20M` 长训实通 + L3 Rust / 路线 A（CUDA Graph + Triton BF16 TC）高速引擎：[docs/13_domain6_sts2_a10_20m_l3_engine.md](docs/13_domain6_sts2_a10_20m_l3_engine.md)
+> - **🔥 领域六下一代架构六臂 `20M` 决战（`LV6 / GDN / A10 / A11 / RCOT / RCOT_A11`）+ 四维试金石（Litmus 1–4）+ V4 整图加速实测**：[docs/14_domain6_sts2_nextgen_6arm_20m.md](docs/14_domain6_sts2_nextgen_6arm_20m.md)
 
 ### 领域一：`RuleShift-Card`（12 卡多回合战斗）
 
@@ -172,3 +178,31 @@ uv run python scripts/calibrate_sandbox.py
 | `M0-Full` | `45m` | `59.32M` | 6.1% | 21.0% | 20.3% | **4.5%** | 4.9% *(2.7/24.7)* | 18.2% | **11.0%** | `480.0 MiB` *(bs=2)* | 扩至 59M 仍难跨干扰鸿沟且外推失效 |
 | `M1-GDN` *(非稻草人强基线)* | `45m` | `59.35M` | 28.1% | 85.4% | 89.3% | **29.2%** | 19.0% *(10.7/87.6)* | 89.9% | **59.7%** | `4.32 MiB` *(bs=2)* | 冲出 `S1=28.1%`，但 `8×` 外推与 `S4` 仍撞秩墙 |
 | **`A10-Full` *(3500 步)*** | **`45m`** | **`59.40M`** | **🔥 37.5%** | **🔥 93.9%** | **🔥 98.7%** | **🔥 96.2%** | **🔥 89.5%** *(86.7/92.6)* | **🔥 91.5%** | **🔥 81.7%** | **🔥 `84.9 MiB` *(恒定)*** | **领先 `GDN +22.0pp`、`Full +70.7pp`；`S4` 创全史新高！** |
+
+---
+
+### 领域六：真实《杀戮尖塔 2》（`sts2_rs v0.111.0`，Ironclad A0，严格 `no-SL` · 六臂同参数 `20.0M` 实测）
+
+> **从合成沙盒走入超复杂真实长局决策**：源码位于 [`src/ruleshift/sts2/`](src/ruleshift/sts2/) + 原生 Rust Rayon 向量环境 [`rust/a10_rs_vec/`](rust/a10_rs_vec/)（100% 原创代码，不含任何游戏资产或反编译源码），全部 14 份原始 JSON 归档于 [`results/domain6_sts2/`](results/domain6_sts2/)。
+>
+> **统一考纲**：严格 `1.062M–1.079M` 参数对齐（`±0.9%`）、`20.0M` 步实训、200 相同未见 DEV 种子严格配对 + 四维试金石（Litmus 1 综合实力 · Litmus 2 冻结权重深度外推 `R=1..6` · Litmus 3 零反传 OOD 适应 `A10 / Permute / OOV 50%` · Litmus 4 因果消融），全部 SHA-256 权重零修改验证。完整报告见 [实验报告 14](docs/14_domain6_sts2_nextgen_6arm_20m.md)。
+
+| 架构（配置） | 参数量 | `@4M` Act1 | **@20M WR / Act1 / Act2** | **Mean Floor** *(p90 / `>=45`)* | 对比 `LV6-1M`（200 种子配对） | OOD 亮点 & V4 L4 吞吐 |
+|---|---:|---:|---|---:|---|---|
+| **🏆 `A11-1M`** *(动作条件 23 维物理/JEPA 世界模型)* | `1.075M` | `40.0%` | **`1.0%` / `72.5%` / `17.0%`** | **`27.57`** *(43.0 / **`19`**)* | **`+1.84±0.81 层 (z=+2.27, p=0.0231)`** · `ΔA2 +6.0pp` | `OOV 50%` #2 (`57%`) · V4 **`4,312 dec/s (+32%)`** |
+| **`A10-1M`** *(三元记忆 Sys1/2/3)* | `1.062M` | `34.5%` | **`1.0%` / `75.5%`** / `14.5%` | `27.09` *(41.1 / `12`)* | `ΔA1 +9.0pp (p=0.033)` · `+1.36 层 (z=+1.86)` | **唯一显著 `A0→A10` TTA (`22→29%, +7pp`)** · `OOV` #1 (`63%`) |
+| **⚡ `RCOT_A11-1M`** *(循环思考 + 世界模型)* | `1.079M` | **🔥 `59.0%`** *(`@2M 47.5%`)* | `R=1: 0.5% / 73.0% / 13.0%`<br/>`EMA999: 1.0% / 68.0% / 14.0%`<br/>`R=2 默认: 0.0% / 64.5% / 12.0%` | `R=1: 26.41`<br/>`EMA: 25.80`<br/>`R=2: 24.88` | **`2.5–3×` 样本效率王**；推理 `plan_override=1.0` 正向涨 **`+4.5pp / +0.76 层`** | `R=2..6` 流形漂移至 `22.66`；V4 Rollout **`-47.8%`** (`3,766–4,029 dec/s`) |
+| **`LV6-1M`** *(4L 静态基线)* | `1.069M` | `45.5%` | `0.5%` / `66.5%` / `11.0%` | `25.73` *(35.1 / `13`)* | *静态基线标尺* | `A10` 零样本 `29.0%` · L4 路线 A `6,121 dec/s` |
+| **`RCOT-1M`** *(纯共享循环)* | `1.073M` | `8.5%` | `0.0%` / `64.0%` / `3.5%` | `24.61` *(31.0 / `6`)* | `ΔA2 -7.5pp (p=0.004)` · `-1.12 层` | **`Permute` 零样本 #1 (`31.0%`, 胜 `LV6 +17pp`!)** · V4 `4,293 dec/s` |
+| **`GDN-1M`** *(仅 Sys2 线性状态)* | `1.062M` | `38.5%` | `0.0%` / `48.5%` / `4.5%` | `21.55` *(31.0 / `4`)* | **`-4.18±0.73 层 (z=-5.70, p<0.0001)` ❌ 证伪** | 证实无实体检索的纯线性压缩矩阵在长程决策中严重退化 |
+
+> **运行领域六测试（可选，需本机已有同级 `spire-mentor/sts2-pycli` 环境）**：
+> ```bash
+> # 仅运行无外部依赖的 Domain 1–5 沙盒测试（任意克隆开箱即跑）：
+> uv run pytest -q
+>
+> # 运行完整 Domain 6 真实 sts2_rs 集成测试：
+> STS2_GAME_VERSION=v0.111.0 PYTHONPATH=/path/to/spire-mentor/sts2-pycli/python:src \
+>   uv run --no-sync pytest tests/sts2 -q
+> ```
+

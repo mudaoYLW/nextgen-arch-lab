@@ -1,0 +1,54 @@
+{
+  "description": "NVIDIA L4 (24GB, 12 vCPU) 1M-param real sts2_rs (B=256, L=32, mb=32) speedup benchmark: pre-v4 packed_step vs v4 full-graph CompiledPackedRolloutStep + compiled_wm + no-op fast_dyn skip",
+  "hardware": "NVIDIA L4 (Colab, 12 vCPU)",
+  "arms": {
+    "rcot": {
+      "params": 1072937,
+      "pre_v4_mode": "packed_step",
+      "v4_mode": "compiled_step",
+      "pre_v4_train_only_dec_per_s": 3793.9,
+      "pre_v4_roll_ms": 1008.4,
+      "pre_v4_ppo_ms": 868.63,
+      "v4_steady_dec_per_s": 4292.8,
+      "v4_peak_3iter_dec_per_s": 4726.2,
+      "v4_steady_roll_ms": 795.3,
+      "v4_steady_ppo_ms": 810.8,
+      "v4_cold_524k_avg_dec_per_s": 2761.9,
+      "steady_speedup_pct": 13.15,
+      "peak_speedup_pct": 24.57,
+      "roll_ms_reduction_pct": 21.13
+    },
+    "a11": {
+      "params": 1075197,
+      "pre_v4_mode": "packed_step",
+      "v4_mode": "compiled_step",
+      "pre_v4_train_only_dec_per_s": 3265.3,
+      "pre_v4_roll_ms": 1419.78,
+      "pre_v4_ppo_ms": 817.08,
+      "v4_steady_dec_per_s": 4311.6,
+      "v4_peak_3iter_dec_per_s": 4551.1,
+      "v4_steady_roll_ms": 812.9,
+      "v4_steady_ppo_ms": 807.2,
+      "v4_cold_524k_avg_dec_per_s": 2719.0,
+      "steady_speedup_pct": 32.04,
+      "peak_speedup_pct": 39.38,
+      "roll_ms_reduction_pct": 42.74
+    },
+    "rcot_a11": {
+      "params": 1078845,
+      "pre_v4_mode": "packed_step",
+      "v4_mode": "compiled_step",
+      "pre_v4_train_only_dec_per_s": 2704.5,
+      "pre_v4_roll_ms": 1651.03,
+      "pre_v4_ppo_ms": 1056.7,
+      "v4_steady_dec_per_s": 3765.5,
+      "v4_peak_3iter_dec_per_s": 4028.9,
+      "v4_steady_roll_ms": 861.8,
+      "v4_steady_ppo_ms": 967.1,
+      "v4_cold_524k_avg_dec_per_s": 2047.2,
+      "steady_speedup_pct": 39.23,
+      "peak_speedup_pct": 48.97,
+      "roll_ms_reduction_pct": 47.8
+    }
+  }
+}
