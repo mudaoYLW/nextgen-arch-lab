@@ -133,20 +133,23 @@ def generate_overwrite_mqar_batch(
     num_kv_pairs: int = 48,
     overwrite_frac: float = 0.5,
     vocab_size: int = 4096,
-    random_filler: bool = True,
+    power_a: float = 0.01,
+    fixed_long_gap: bool = False,
+    random_filler: bool = False,
     seed: int | None = None,
     rng: np.random.Generator | None = None,
     device: str | torch.device = "cpu",
 ) -> MQARBatch:
-    """Generate Stateful Key-Overwrite Recall with shared vocabulary and zero disjoint token bands.
+    """Generate Stateful Key-Overwrite Recall with shared vocabulary and Zoology power-law query spacing.
 
-    Sequence layout:
+    Sequence layout (identical shared vocab `[1..vocab_size-1]` as Official Zoology MQAR):
       1. Initial writes: `num_kv_pairs` pairs `[k_i, v_i^(0)]` (length `2 * N`).
-      2. First distractor gap (random shared-vocab tokens or zeros).
+      2. First gap (`Uniform[0, rem//2]` during training so induction heads form cleanly, or `rem//2`
+         when `fixed_long_gap=True` to test strict long-range retention beyond sliding windows).
       3. Overwrites: `M = round(overwrite_frac * N)` randomly selected keys re-written as `[k_i, v_i^(1)]`
          with brand-new values `v_i^(1) != v_i^(0)` (length `2 * M`).
-      4. Second distractor gap (separating overwrites from queries beyond sliding-window span).
-      5. Shuffled queries over ALL `N` keys (`inputs[pos] = k_i`, `labels[pos] = latest value`):
+      4. Shuffled queries over ALL `N` keys placed across `[ow_end .. seq_len - 1]` with Zoology power-law
+         spacing (`inputs[pos] = k_i`, `labels[pos] = latest value`):
          - `overwrite_mask=True` & `stale_targets=v_i^(0)` for overwritten keys,
          - `retain_mask=True` for untouched keys.
     """
@@ -163,8 +166,6 @@ def generate_overwrite_mqar_batch(
             f"seq_len={seq_len} too small for num_kv_pairs={num_kv_pairs}, n_ow={n_ow} "
             f"(need >= {write1_len + write2_len + query_len + 4})"
         )
-    gap1 = rem // 2
-    gap2 = rem - gap1
 
     need_unique = 2 * num_kv_pairs + n_ow
     if need_unique >= vocab_size:
@@ -177,7 +178,6 @@ def generate_overwrite_mqar_batch(
     stale_targets = np.full((batch_size, seq_len), IGNORE_INDEX, dtype=np.int64)
 
     for b in range(batch_size):
-        # Single shared token pool [1 .. vocab_size - 1] — NO disjoint key/value/distractor bands!
         uniq = rng.choice(vocab_size - 1, size=need_unique, replace=False) + 1
         keys = uniq[:num_kv_pairs]
         vals_old = uniq[num_kv_pairs : 2 * num_kv_pairs]
@@ -195,7 +195,9 @@ def generate_overwrite_mqar_batch(
         inputs[b, 0:write1_len:2] = keys
         inputs[b, 1:write1_len:2] = vals_old
 
-        # 2. Overwrite subset after gap1
+        # 2. Overwrite subset after gap1 (randomized gap in [0, rem//2] unless fixed_long_gap=True)
+        max_gap1 = rem // 2
+        gap1 = max_gap1 if fixed_long_gap else int(rng.integers(0, max_gap1 + 1))
         ow_indices = rng.choice(num_kv_pairs, size=n_ow, replace=False)
         ow_start = write1_len + gap1
         ow_end = ow_start + write2_len
@@ -208,18 +210,28 @@ def generate_overwrite_mqar_batch(
             latest[ki] = vals_new[j]
             is_ow[ki] = True
 
-        # 3. Shuffled queries after gap2 (every 2nd position holds k_i; following token is filler/0, never v_i)
-        q_start = ow_end + gap2
+        # 3. Shuffled queries placed across [ow_end .. seq_len - 1] with Zoology power-law spacing
+        avail_q = seq_len - ow_end
+        n_slots = avail_q // 2
+        if n_slots >= num_kv_pairs:
+            slot_idx = np.arange(n_slots, dtype=np.float64)
+            w = (slot_idx + 1.0) ** (-power_a)
+            w = w / w.sum()
+            chosen_slots = rng.choice(n_slots, size=num_kv_pairs, replace=False, p=w)
+            q_positions = ow_end + chosen_slots * 2
+        else:
+            q_positions = ow_end + rng.choice(avail_q, size=num_kv_pairs, replace=False)
+
         perm = rng.permutation(num_kv_pairs)
-        for slot, ki in enumerate(perm):
-            pos = q_start + 2 * slot
-            inputs[b, pos] = keys[ki]
-            labels[b, pos] = latest[ki]
+        for ki, pos in zip(perm, q_positions):
+            p = int(pos)
+            inputs[b, p] = keys[ki]
+            labels[b, p] = latest[ki]
             if is_ow[ki]:
-                overwrite_mask[b, pos] = True
-                stale_targets[b, pos] = vals_old[ki]
+                overwrite_mask[b, p] = True
+                stale_targets[b, p] = vals_old[ki]
             else:
-                retain_mask[b, pos] = True
+                retain_mask[b, p] = True
 
     dev = torch.device(device)
     return MQARBatch(
