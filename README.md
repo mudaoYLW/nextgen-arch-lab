@@ -6,18 +6,27 @@
 
 ---
 
-## 当前活跃主线：Phase 2（Route A — 公平对照与公认公开基准）
+## 当前主线成果：Phase 2（Route A — 3 种子公认公开基准实测）
 
-Phase 2 彻底剥离 STS2 领域硬编码与自建“不相交词表”捷径，严格执行 **`AUDIT_AND_RESET.md` 四条铁律**（至少 3 训练种子 `mean ± std`、同等监督损失、公平/官方强基线、零夸张叙事）：
+Phase 2 彻底剥离 STS2 领域硬编码与自建“不相交词表”捷径，严格执行 [**`AUDIT_AND_RESET.md`**](AUDIT_AND_RESET.md) 四条铁律（全部 3 训练种子 `42/123/777` `mean ± std`、strict 1-mixer-per-block 等参数量、官方 `fla.layers.GatedDeltaNet` 与 PyTorch FlashAttention SDPA 对照、零夸张叙事）。完整机制剖析与逐种子明细见 [**`docs/15_fair_audit_and_public_benchmarks.md`**](docs/15_fair_audit_and_public_benchmarks.md)，全部原始数据归档于 [`results/public_bench/`](results/public_bench/)。
 
-1. **Step 2A — Domain 5 公平复审（`src/ruleshift/stream/`）**：
-   - 修复审计发现的 3 处基线缺陷：`M0-Full` 补回稠密 LM 监督与公平初始化/NoPE 对照、`M1-GDN` 恢复真正的逐 Token 门控（取消 32-token 块均值标量门控）、`M2-Titans` 移除窒息更新的 `/ C` 梯度缩放，并修复 `S5` 实际噪声率偏移（`20.15% → 30.0%`）；在 **3 个训练种子** 上重测 `A10` 的真实净差。
-2. **Step 2B — 公认合成基准：MQAR（Zoology, ICLR 2024）+ 动态覆写与长度外推（`src/ruleshift/public_bench/`）**：
-   - 共享大词表（`V = 8192`，零词表分段）、幂律查询间隔、严格等参数量与同等 LR 扫描（3 种子），涵盖标准 MQAR、`4×` 零样本长度外推、以及同时超出线性头秩 `d_h` 与情景槽容量 `M` 的动态键值覆写（实测淘汰机制）。
-3. **Step 2C — 真实自然语言建模与长上下文检索（`src/ruleshift/public_bench/`）**：
-   - 使用标准英文语料（GPT-2 BPE）在同等参数量、同等 token 预算与优化器下对比验证集困惑度（Validation PPL）、`1K–8K` Passkey 检索准确率、峰值显存与吞吐（tokens/s）。
+> **Domain 5 代码修复说明**：审计指出的 `src/ruleshift/stream/` 三处基线缺陷（`M1-GDN` 逐 token WY 递推、`M2-Titans` 移除 `/ C` 缩放、统一 GPT-2/LLaMA 初始化）与 `S5` 精确 `30.0%` 噪声均已修复并通过本地单测；鉴于原 Domain 5 本身存在词表 ID 分段，GPU 算力全部投入下列无词表分段的公认公开基准与真实英文语料。
 
-> **Phase 2 实测报告**（完成后归档）：`docs/15_fair_audit_and_public_benchmarks.md` 与 `results/public_bench/`。
+### 公开基准核心 3 种子汇总（Tesla T4，FP16，`mean ± std`）
+
+| 架构 | **Exp 1: Zoology MQAR** (`V=1024`, `ID` / `4×` / `16×`) | **Exp 2: Stateful Overwrite** (`ID` / `4×(1024)` / `stale`) | **Exp 3: WikiText-103** (`18M`, `PPL@512` / `PPL@1024`) | **Exp 3: Passkey Exact** (`512 / 1k / 2k / 4k`, 3 种子均值) | **Exp 3b: `T=32K` 状态显存 & 吞吐** (`B=8`) |
+|---|---|---|---|---|---|
+| `transformer_rope` *($O(T)$)* | `100.0 / 84.6 / 25.2%` | `100.0 / 33.3%` (`7.4%`) | `137.67±0.48` / `132.49±0.92` | `17.7 / 1.0 / 0.0 / 0.0%` | `2,850.8 MiB` (`16.7k/s`) |
+| `transformer_nope` *($O(T)$)* | `41.2 / 11.4 / 8.3%` | — | `203.70±0.51` / `204.01±0.68` | `16.1 / 1.6 / 0.0 / 0.0%` | — |
+| `transformer_swa` *($O(1)$)* | `47.3 / 3.7 / 0.8%` | `0.4 / 0.1%` (`0.1%`) | `135.01±0.73` / `126.62±0.54` | `0.0 / 0.0 / 0.0 / 0.0%` | `45.1 MiB` (`62.5k/s`) |
+| `gdn_fla` *(官方 `fla`, $O(1)$)* | `96.3 / 50.0 / 33.4%` *(3e-3)* | `57.4 / 20.1%` (`0.7%`) | `188.42±9.09` / `179.53±8.65` | `0.0 / 0.0 / 0.0 / 0.0%` | `39.4 MiB` (`32.4k/s`) |
+| `gdn_hybrid` *(同排布对照, $O(1)$)* | `99.4 / 49.0 / 32.7%` | `45.9 / 10.7%` (`0.3%`) | `137.11±0.21` / `129.03±0.15` | `0.0 / 0.0 / 0.0 / 0.0%` | `44.5 MiB` (`37.4k/s`) |
+| **`tri_memory`** *(`SWA+A10`, $O(1)$)* | **`100.0 / 99.5 / 80.4%`** | **`98.1 / 64.3%`** (`0.1%`) | **`134.04±1.36`** / **`125.60±1.26`** | **`66.7 / 66.7 / 65.6 / 66.7%`** *(2/3 种子 97–100%)* | **`54.2 MiB`** (`36.9k/s`) |
+| `tri_memory_wy` *(`SWA+WY+Epi`, $O(1)$)* | `100.0 / 96.7 / 73.9%` | `68.4 / 23.8%` (`0.1%`) | `136.64±0.81` / `128.24±0.81` | `0.0 / 1.0 / 2.1 / 1.0%` | `56.6 MiB` (`28.3k/s`) |
+| `tri_memory_wy@M<kv` *(淘汰压力边界)* | `92.9 / 32.6 / 24.7%` *(`M=32`)* | `39.9 / 9.1%` *(`M=24`)* | — | — | — |
+
+- **已验证的优势区间**：当活跃事实数超出线性状态头秩 `d_h` 且未超出情景槽 `M`、或处于零样本长度外推（`4×–16×`）时，`tri_memory` 稳定优于官方 `fla` GDN、同排布 `gdn_hybrid` 与 `RoPE` 全注意力；同时在真实 WikiText-103 语言建模上未损 PPL，在 `T=32K` 下比全注意力省 `52.6×` 状态显存且快 `2.21×`。
+- **已验证的失效边界与代价**：(1) 一旦 `M < kv` 发生容量溢出（`@M=32 / @M=24`），准确率反跌至纯线性 `gdn_hybrid` 之下（训练期 System 3 饿死 System 2）；(2) 当前纯 PyTorch eager 版 `tri_memory` 预训练吞吐（`29.5k tok/s`）比 `transformer_rope`（`51.8k`）慢 `1.76×`，短上下文（`T ≤ 4096`）推理亦落后全注意力；(3) 250 步 Passkey SFT 处于相变拐点（`tri_memory` `s=42` 为 `0% exact / 24–29% digit`，`s=123/777` 为 `96.9–100.0%`），更大参数与 token 规模（`100M+`）及 `SWA + 官方 fla GDN` 对照待后续验证。
 
 ---
 
@@ -70,7 +79,7 @@ STS2_GAME_VERSION=v0.111.0 PYTHONPATH=/path/to/spire-mentor/sts2-pycli/python:sr
   - 原基准使用 4 个 100% 不相交的 Token ID 频段；`S5` 噪声因 `corrupt_flags` 逻辑实为 `20.15%`（非 `30%`）；`A10` 情景库 `768/1024` 大于 `S3@4096` 全部 ~549 个输出 token，未触发淘汰。
   - 原 `M0-Full` 因 `--aux-lm-weight=0.0`（93% token 无梯度）、`std=1.0` 绑定嵌入初始化和无缩放 RoPE 严重受限；原 `M1-GDN` 被削弱为 32-token 块均值门控；原 `M2-Titans` 因 `/ 32` 梯度缩放失效。
   - `A10-Full` 在 `1.2M → 16.1M → 59.4M` 上综合分为 `82.5% → 74.9% → 81.7%`，未呈正向缩放，且 `S1` 组合项停在随机水平。
-  - **处置**：已在 Phase 2 Step 2A 中修复全部基线与噪声缺陷并重跑 3 种子复审。
+  - **处置**：已在 `src/ruleshift/stream/` 修复全部基线与 `S5` 噪声代码缺陷并纳入单测；因原基准存在词表分段，GPU 3 种子评测已整体转向零词表分段的公认公开基准（见 [`docs/15_fair_audit_and_public_benchmarks.md`](docs/15_fair_audit_and_public_benchmarks.md)）。
 
 ### 历史 Domain 6（真实 STS2 `sts2_rs v0.111.0`，单种子 `20M` 实测）
 

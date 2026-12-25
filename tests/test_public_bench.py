@@ -106,8 +106,11 @@ def test_public_models_parallel_vs_streaming_exact_equivalence() -> None:
         with torch.no_grad():
             y_par = m(x)
             y_str = m.forward_streaming(x)
+            y_last = m.forward_streaming(x, return_last_only=True)
         diff = float((y_par - y_str).abs().max())
+        diff_last = float((y_par[:, -1:, :] - y_last).abs().max())
         assert diff < 1e-4, f"Streaming mismatch in {arch}: diff={diff}"
+        assert diff_last < 1e-4, f"Streaming last-only mismatch in {arch}: diff={diff_last}"
 
 
 def test_public_models_parameter_parity_and_finite_grads() -> None:

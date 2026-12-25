@@ -103,12 +103,13 @@ def evaluate_passkey(
             pb = generate_passkey_batch(
                 val_tokens, encode_fn, batch_size=bs, seq_len=L, rng=rng, device=device
             )
+            n_tail = int(pb.answer_mask[0].sum().item())
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
-                logits = model.forward_streaming(pb.inputs)
-            preds = logits.argmax(dim=-1)
+                tail_logits = model.forward_streaming(pb.inputs, return_last_n=n_tail)
+            tail_preds = tail_logits.argmax(dim=-1)
             for b in range(bs):
                 m = pb.answer_mask[b]
-                c = preds[b][m] == pb.targets[b][m]
+                c = tail_preds[b] == pb.targets[b][m]
                 tok_corr += int(c.sum().item())
                 tok_tot += int(m.sum().item())
                 if bool(c.all()):
@@ -369,6 +370,7 @@ def main() -> None:
     ap.add_argument("--profile-lengths", default="512,1024,2048,4096,8192")
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--no-bf16", action="store_true")
+    ap.add_argument("--resume", action="store_true", help="Resume from existing --out JSON, skipping completed (arch, seed) runs.")
     ap.add_argument("--device", default="auto")
     ap.add_argument("--out", default="public_text_lm_results.json")
     args = ap.parse_args()
@@ -392,11 +394,21 @@ def main() -> None:
     encode_fn, _, _ = get_gpt2_encoder()
     print(f"Loaded WikiText-103: train={len(train_tokens):,} tokens, val={len(val_tokens):,} tokens", flush=True)
 
-    results: list[dict] = []
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    results: list[dict] = []
+    done_keys: set[tuple[str, int]] = set()
+    if args.resume and out_path.exists():
+        prev = json.loads(out_path.read_text(encoding="utf-8"))
+        results = list(prev.get("results", []))
+        done_keys = {(str(r["arch"]), int(r["seed"])) for r in results}
+        print(f"[RESUME] Loaded {len(results)} completed runs from {out_path}", flush=True)
+
     for si, seed in enumerate(seeds):
         for arch in models:
+            if (arch, seed) in done_keys:
+                print(f"[RESUME] Skipping already completed ({arch}, s={seed})", flush=True)
+                continue
             results.append(
                 train_and_eval_text_lm_arm(
                     arch,

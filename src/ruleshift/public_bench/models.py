@@ -472,8 +472,8 @@ class OfficialFLAGatedDeltaNetWrapper(nn.Module):
             layer_idx=layer_idx,
         )
 
-    def forward(self, u: torch.Tensor) -> torch.Tensor:
-        out = self.gdn(u)
+    def forward(self, u: torch.Tensor, *, past_key_values: Any = None, use_cache: bool = False) -> torch.Tensor:
+        out = self.gdn(u, past_key_values=past_key_values, use_cache=use_cache)
         return out[0] if isinstance(out, tuple) else out
 
 
@@ -553,6 +553,9 @@ class PublicBlock(nn.Module):
             m_out, new_state = self.mixer(u, kv_cache=state, use_cache=True)
         elif self.mixer_type in ("gdn_exact", "tri_a10", "tri_wy"):
             m_out, new_state = self.mixer.forward_streaming_chunk(u, state)
+        elif self.mixer_type == "gdn_fla":
+            m_out = self.mixer(u, past_key_values=state, use_cache=True)
+            new_state = state
         else:
             raise NotImplementedError(f"Chunk streaming not supported for mixer_type={self.mixer_type!r}")
         x = x_chunk + m_out
@@ -635,23 +638,61 @@ class PublicSequenceLM(nn.Module):
         return self.lm_head(self.final_norm(x))
 
     @torch.no_grad()
-    def forward_streaming(self, tokens: torch.Tensor, *, chunk_size: int | None = None) -> torch.Tensor:
-        """Chunk-streaming inference with O(1) state for SWA / GDN / TriMemory (exact parity with `forward`)."""
-        if self.arch == "gdn_fla":
-            # Official fla GatedDeltaNet handles arbitrarily long sequences directly in O(1) memory via Triton chunk kernel
-            return self.forward(tokens)
+    def forward_streaming(
+        self,
+        tokens: torch.Tensor,
+        *,
+        chunk_size: int | None = None,
+        return_last_only: bool = False,
+        return_last_n: int | None = None,
+    ) -> torch.Tensor:
+        """Chunk-streaming inference with O(1) state for SWA / GDN / TriMemory (exact parity with `forward`).
+
+        When `return_last_only=True` (or `return_last_n=k`), only the final 1 (or `k`) token vocabulary
+        logits `[B, k, V]` are projected, avoiding `[B, T, V]` logit OOM at `T >= 4096` and isolating true
+        persistent sequence-state / KV-cache memory.
+        """
         B, T = tokens.shape
         C = self.cfg.chunk_size if chunk_size is None else int(chunk_size)
         dev = tokens.device
         dtype = self.tok_emb.weight.dtype
+        keep_n: int | None = 1 if return_last_only else (int(return_last_n) if return_last_n is not None else None)
+
+        if self.arch == "gdn_fla":
+            if keep_n is None:
+                return self.forward(tokens)
+            from fla.models.utils import Cache
+
+            fla_cache = Cache()
+            tail_h: list[torch.Tensor] = []
+            tail_len = 0
+            for start in range(0, T, C):
+                end = min(T, start + C)
+                x = self.tok_emb(tokens[:, start:end])
+                for blk in self.blocks:
+                    x, fla_cache = blk.forward_streaming_chunk(x, fla_cache)
+                if end > T - keep_n:
+                    tail_h.append(x)
+                    tail_len += x.shape[1]
+            h_cat = torch.cat(tail_h, dim=1)[:, -keep_n:, :]
+            return self.lm_head(self.final_norm(h_cat))
+
         states = [blk.init_state(B, dev, dtype) for blk in self.blocks]
         logits_chunks: list[torch.Tensor] = []
+        tail_h = []
         for start in range(0, T, C):
             end = min(T, start + C)
             x = self.tok_emb(tokens[:, start:end])
             for li, blk in enumerate(self.blocks):
                 x, states[li] = blk.forward_streaming_chunk(x, states[li])
-            logits_chunks.append(self.lm_head(self.final_norm(x)))
+            if keep_n is not None:
+                if end > T - keep_n:
+                    tail_h.append(x)
+            else:
+                logits_chunks.append(self.lm_head(self.final_norm(x)))
+        if keep_n is not None:
+            h_cat = torch.cat(tail_h, dim=1)[:, -keep_n:, :]
+            return self.lm_head(self.final_norm(h_cat))
         return torch.cat(logits_chunks, dim=1)
 
 

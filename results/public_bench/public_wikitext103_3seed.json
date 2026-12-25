@@ -1,0 +1,1091 @@
+{
+  "config": {
+    "models": "transformer_rope,transformer_nope,transformer_swa,gdn_fla,gdn_hybrid,tri_memory,tri_memory_wy",
+    "cache_dir": "/content/wt103_cache",
+    "d_model": 256,
+    "n_layers": 6,
+    "n_heads": 4,
+    "window_size": 64,
+    "chunk_size": 32,
+    "epi_bank_size": 256,
+    "seq_len": 512,
+    "steps": 800,
+    "passkey_sft_steps": 250,
+    "batch_size": 24,
+    "lr": 0.001,
+    "seeds": "42,123,777",
+    "eval_batches": 20,
+    "passkey_lengths": "512,1024,2048,4096",
+    "profile_lengths": "",
+    "no_compile": true,
+    "no_bf16": false,
+    "resume": true,
+    "device": "auto",
+    "out": "/content/phase2_out/public_wikitext103_3seed.json"
+  },
+  "results": [
+    {
+      "arch": "transformer_rope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 42,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 187.9,
+      "pretrain_tok_per_s": 52305.6,
+      "metrics": {
+        "val_ppl_512": 137.89244524846302,
+        "val_ppl_1024_stream": 133.20738072702207,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.09375,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.10625,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.1375,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.075
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 239.92,
+          "tok_per_s": 6971.6,
+          "latency_ms": 146.88
+        },
+        "1024": {
+          "peak_delta_mib": 445.42,
+          "tok_per_s": 7725.9,
+          "latency_ms": 265.08
+        },
+        "2048": {
+          "peak_delta_mib": 861.78,
+          "tok_per_s": 7883.0,
+          "latency_ms": 519.6
+        },
+        "4096": {
+          "peak_delta_mib": 1695.25,
+          "tok_per_s": 7517.5,
+          "latency_ms": 1089.72
+        },
+        "8192": {
+          "peak_delta_mib": 3361.25,
+          "tok_per_s": 7804.6,
+          "latency_ms": 2099.27
+        }
+      }
+    },
+    {
+      "arch": "transformer_nope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 42,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 178.3,
+      "pretrain_tok_per_s": 55148.8,
+      "metrics": {
+        "val_ppl_512": 203.31986447642598,
+        "val_ppl_1024_stream": 203.28127215884282,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.1875,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.15,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.11875,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.125
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 239.92,
+          "tok_per_s": 11270.8,
+          "latency_ms": 90.85
+        },
+        "1024": {
+          "peak_delta_mib": 446.08,
+          "tok_per_s": 11369.3,
+          "latency_ms": 180.13
+        },
+        "2048": {
+          "peak_delta_mib": 858.77,
+          "tok_per_s": 11305.2,
+          "latency_ms": 362.31
+        },
+        "4096": {
+          "peak_delta_mib": 1690.89,
+          "tok_per_s": 11165.8,
+          "latency_ms": 733.67
+        },
+        "8192": {
+          "peak_delta_mib": 3353.81,
+          "tok_per_s": 10623.0,
+          "latency_ms": 1542.32
+        }
+      }
+    },
+    {
+      "arch": "transformer_swa",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 42,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 195.0,
+      "pretrain_tok_per_s": 50412.8,
+      "metrics": {
+        "val_ppl_512": 134.44564003953144,
+        "val_ppl_1024_stream": 126.11001671742595,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.078125,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.09375,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.125,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.08125
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 232.59,
+          "tok_per_s": 6998.0,
+          "latency_ms": 146.33
+        },
+        "1024": {
+          "peak_delta_mib": 429.09,
+          "tok_per_s": 7223.3,
+          "latency_ms": 283.53
+        },
+        "2048": {
+          "peak_delta_mib": 822.09,
+          "tok_per_s": 7372.9,
+          "latency_ms": 555.54
+        },
+        "4096": {
+          "peak_delta_mib": 1608.09,
+          "tok_per_s": 7270.9,
+          "latency_ms": 1126.69
+        },
+        "8192": {
+          "peak_delta_mib": 3180.09,
+          "tok_per_s": 6884.3,
+          "latency_ms": 2379.91
+        }
+      }
+    },
+    {
+      "arch": "gdn_fla",
+      "params_total": 18048688,
+      "params_non_emb": 5170864,
+      "seed": 42,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 262.2,
+      "pretrain_tok_per_s": 37487.1,
+      "metrics": {
+        "val_ppl_512": 193.4204522069382,
+        "val_ppl_1024_stream": 184.24652868137383,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.109375,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.09375,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.075,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.1
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 135.13,
+          "tok_per_s": 46972.6,
+          "latency_ms": 21.8
+        },
+        "1024": {
+          "peak_delta_mib": 235.88,
+          "tok_per_s": 83944.3,
+          "latency_ms": 24.4
+        },
+        "2048": {
+          "peak_delta_mib": 437.38,
+          "tok_per_s": 96516.7,
+          "latency_ms": 42.44
+        },
+        "4096": {
+          "peak_delta_mib": 840.38,
+          "tok_per_s": 111507.6,
+          "latency_ms": 73.47
+        },
+        "8192": {
+          "peak_delta_mib": 1646.38,
+          "tok_per_s": 110366.5,
+          "latency_ms": 148.45
+        }
+      }
+    },
+    {
+      "arch": "gdn_hybrid",
+      "params_total": 18035800,
+      "params_non_emb": 5157976,
+      "seed": 42,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 286.7,
+      "pretrain_tok_per_s": 34289.1,
+      "metrics": {
+        "val_ppl_512": 137.11382423633862,
+        "val_ppl_1024_stream": 128.89490017568275,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.09375,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.084375,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.11875,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.0875
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 232.48,
+          "tok_per_s": 4406.3,
+          "latency_ms": 232.4
+        },
+        "1024": {
+          "peak_delta_mib": 428.98,
+          "tok_per_s": 4356.5,
+          "latency_ms": 470.1
+        },
+        "2048": {
+          "peak_delta_mib": 821.98,
+          "tok_per_s": 4449.4,
+          "latency_ms": 920.57
+        },
+        "4096": {
+          "peak_delta_mib": 1607.98,
+          "tok_per_s": 4407.7,
+          "latency_ms": 1858.55
+        },
+        "8192": {
+          "peak_delta_mib": 3180.22,
+          "tok_per_s": 4421.7,
+          "latency_ms": 3705.37
+        }
+      }
+    },
+    {
+      "arch": "tri_memory",
+      "params_total": 18027208,
+      "params_non_emb": 5149384,
+      "seed": 42,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 334.5,
+      "pretrain_tok_per_s": 29392.1,
+      "metrics": {
+        "val_ppl_512": 135.26560895694487,
+        "val_ppl_1024_stream": 126.84829297494697,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.2375,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.278125,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.2875,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.1875
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 235.18,
+          "tok_per_s": 4401.9,
+          "latency_ms": 232.63
+        },
+        "1024": {
+          "peak_delta_mib": 432.1,
+          "tok_per_s": 4353.3,
+          "latency_ms": 470.45
+        },
+        "2048": {
+          "peak_delta_mib": 825.1,
+          "tok_per_s": 4346.9,
+          "latency_ms": 942.27
+        },
+        "4096": {
+          "peak_delta_mib": 1611.1,
+          "tok_per_s": 4355.5,
+          "latency_ms": 1880.84
+        },
+        "8192": {
+          "peak_delta_mib": 3183.85,
+          "tok_per_s": 4414.7,
+          "latency_ms": 3711.26
+        }
+      }
+    },
+    {
+      "arch": "tri_memory_wy",
+      "params_total": 18038920,
+      "params_non_emb": 5161096,
+      "seed": 42,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 367.1,
+      "pretrain_tok_per_s": 26778.8,
+      "metrics": {
+        "val_ppl_512": 136.84525415232534,
+        "val_ppl_1024_stream": 128.72704040639047,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.109375,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.071875,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.09375,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.08125
+      },
+      "profile": {}
+    },
+    {
+      "arch": "transformer_rope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 123,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 190.8,
+      "pretrain_tok_per_s": 51511.2,
+      "metrics": {
+        "val_ppl_512": 137.99823184850354,
+        "val_ppl_1024_stream": 132.81799349767414,
+        "passkey_512_exact": 0.53125,
+        "passkey_512_digit": 0.88125,
+        "passkey_1024_exact": 0.03125,
+        "passkey_1024_digit": 0.36875,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.125,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.04375
+      },
+      "profile": {}
+    },
+    {
+      "arch": "transformer_nope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 123,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 178.4,
+      "pretrain_tok_per_s": 55114.8,
+      "metrics": {
+        "val_ppl_512": 204.28721792094268,
+        "val_ppl_1024_stream": 204.0989931885188,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.478125,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.440625,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.28125,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.1125
+      },
+      "profile": {}
+    },
+    {
+      "arch": "transformer_swa",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 123,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 194.9,
+      "pretrain_tok_per_s": 50435.8,
+      "metrics": {
+        "val_ppl_512": 135.83118273738967,
+        "val_ppl_1024_stream": 127.1866180400695,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.134375,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.121875,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.0875,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.075
+      },
+      "profile": {}
+    },
+    {
+      "arch": "gdn_fla",
+      "params_total": 18048688,
+      "params_non_emb": 5170864,
+      "seed": 123,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 261.1,
+      "pretrain_tok_per_s": 37655.3,
+      "metrics": {
+        "val_ppl_512": 193.9065841803611,
+        "val_ppl_1024_stream": 184.79974079396462,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.15,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.134375,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.1,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.10625
+      },
+      "profile": {}
+    },
+    {
+      "arch": "gdn_hybrid",
+      "params_total": 18035800,
+      "params_non_emb": 5157976,
+      "seed": 123,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 285.0,
+      "pretrain_tok_per_s": 34487.5,
+      "metrics": {
+        "val_ppl_512": 137.32551124902093,
+        "val_ppl_1024_stream": 129.18729817110741,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.13125,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.121875,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.0875,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.075
+      },
+      "profile": {}
+    },
+    {
+      "arch": "tri_memory",
+      "params_total": 18027208,
+      "params_non_emb": 5149384,
+      "seed": 123,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 332.8,
+      "pretrain_tok_per_s": 29541.3,
+      "metrics": {
+        "val_ppl_512": 134.29029836422822,
+        "val_ppl_1024_stream": 125.6069380404414,
+        "passkey_512_exact": 1.0,
+        "passkey_512_digit": 1.0,
+        "passkey_1024_exact": 1.0,
+        "passkey_1024_digit": 1.0,
+        "passkey_2048_exact": 0.96875,
+        "passkey_2048_digit": 0.99375,
+        "passkey_4096_exact": 1.0,
+        "passkey_4096_digit": 1.0
+      },
+      "profile": {}
+    },
+    {
+      "arch": "tri_memory_wy",
+      "params_total": 18038920,
+      "params_non_emb": 5161096,
+      "seed": 123,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 374.1,
+      "pretrain_tok_per_s": 26277.1,
+      "metrics": {
+        "val_ppl_512": 137.33547140819007,
+        "val_ppl_1024_stream": 128.6846570892337,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.134375,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.121875,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.09375,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.075
+      },
+      "profile": {}
+    },
+    {
+      "arch": "transformer_rope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 777,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 191.0,
+      "pretrain_tok_per_s": 51461.6,
+      "metrics": {
+        "val_ppl_512": 137.11938173109914,
+        "val_ppl_1024_stream": 131.45602188845947,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.1125,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.10625,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.10625,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.11875
+      },
+      "profile": {}
+    },
+    {
+      "arch": "transformer_nope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 777,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 178.3,
+      "pretrain_tok_per_s": 55125.4,
+      "metrics": {
+        "val_ppl_512": 203.49825398646635,
+        "val_ppl_1024_stream": 204.63797202670622,
+        "passkey_512_exact": 0.484375,
+        "passkey_512_digit": 0.8625,
+        "passkey_1024_exact": 0.046875,
+        "passkey_1024_digit": 0.571875,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.24375,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.1
+      },
+      "profile": {}
+    },
+    {
+      "arch": "transformer_swa",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 777,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 195.5,
+      "pretrain_tok_per_s": 50292.8,
+      "metrics": {
+        "val_ppl_512": 134.75266354249564,
+        "val_ppl_1024_stream": 126.54984991805527,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.1,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.10625,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.11875,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.09375
+      },
+      "profile": {}
+    },
+    {
+      "arch": "gdn_fla",
+      "params_total": 18048688,
+      "params_non_emb": 5170864,
+      "seed": 777,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 259.6,
+      "pretrain_tok_per_s": 37866.3,
+      "metrics": {
+        "val_ppl_512": 177.92386581260635,
+        "val_ppl_1024_stream": 169.5560540781631,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.09375,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.134375,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.08125,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.1
+      },
+      "profile": {}
+    },
+    {
+      "arch": "gdn_hybrid",
+      "params_total": 18035800,
+      "params_non_emb": 5157976,
+      "seed": 777,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 286.5,
+      "pretrain_tok_per_s": 34310.3,
+      "metrics": {
+        "val_ppl_512": 136.90525103091605,
+        "val_ppl_1024_stream": 129.01732272922624,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.090625,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.103125,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.125,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.05625
+      },
+      "profile": {}
+    },
+    {
+      "arch": "tri_memory",
+      "params_total": 18027208,
+      "params_non_emb": 5149384,
+      "seed": 777,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 334.1,
+      "pretrain_tok_per_s": 29420.7,
+      "metrics": {
+        "val_ppl_512": 132.57004078448657,
+        "val_ppl_1024_stream": 124.33174045621942,
+        "passkey_512_exact": 1.0,
+        "passkey_512_digit": 1.0,
+        "passkey_1024_exact": 1.0,
+        "passkey_1024_digit": 1.0,
+        "passkey_2048_exact": 1.0,
+        "passkey_2048_digit": 1.0,
+        "passkey_4096_exact": 1.0,
+        "passkey_4096_digit": 1.0
+      },
+      "profile": {}
+    },
+    {
+      "arch": "tri_memory_wy",
+      "params_total": 18038920,
+      "params_non_emb": 5161096,
+      "seed": 777,
+      "steps": 800,
+      "passkey_sft_steps": 250,
+      "tokens_seen": 9830400,
+      "pretrain_s": 376.6,
+      "pretrain_tok_per_s": 26100.7,
+      "metrics": {
+        "val_ppl_512": 135.7500186096218,
+        "val_ppl_1024_stream": 127.2995691888266,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.46875,
+        "passkey_1024_exact": 0.03125,
+        "passkey_1024_digit": 0.56875,
+        "passkey_2048_exact": 0.0625,
+        "passkey_2048_digit": 0.59375,
+        "passkey_4096_exact": 0.03125,
+        "passkey_4096_digit": 0.5375
+      },
+      "profile": {}
+    }
+  ],
+  "summary_by_arch": {
+    "transformer_rope": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "mean": {
+        "val_ppl_512": 137.67001960935522,
+        "val_ppl_1024_stream": 132.49379870438523,
+        "passkey_512_exact": 0.17708333333333334,
+        "passkey_512_digit": 0.3625,
+        "passkey_1024_exact": 0.010416666666666666,
+        "passkey_1024_digit": 0.19375,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.12291666666666667,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.07916666666666666
+      },
+      "std": {
+        "val_ppl_512": 0.4797908460098125,
+        "val_ppl_1024_stream": 0.9195874854246116,
+        "passkey_512_exact": 0.3067173305069887,
+        "passkey_512_digit": 0.4493484867004673,
+        "passkey_1024_exact": 0.018042195912175808,
+        "passkey_1024_digit": 0.15155444566227677,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.015728821740147402,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.03767321108338567
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 239.92,
+          "tok_per_s": 6971.6,
+          "latency_ms": 146.88
+        },
+        "1024": {
+          "peak_delta_mib": 445.42,
+          "tok_per_s": 7725.9,
+          "latency_ms": 265.08
+        },
+        "2048": {
+          "peak_delta_mib": 861.78,
+          "tok_per_s": 7883.0,
+          "latency_ms": 519.6
+        },
+        "4096": {
+          "peak_delta_mib": 1695.25,
+          "tok_per_s": 7517.5,
+          "latency_ms": 1089.72
+        },
+        "8192": {
+          "peak_delta_mib": 3361.25,
+          "tok_per_s": 7804.6,
+          "latency_ms": 2099.27
+        }
+      }
+    },
+    "transformer_nope": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "mean": {
+        "val_ppl_512": 203.70177879461167,
+        "val_ppl_1024_stream": 204.0060791246893,
+        "passkey_512_exact": 0.16145833333333334,
+        "passkey_512_digit": 0.509375,
+        "passkey_1024_exact": 0.015625,
+        "passkey_1024_digit": 0.3875,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.21458333333333335,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.1125
+      },
+      "std": {
+        "val_ppl_512": 0.5147911540639797,
+        "val_ppl_1024_stream": 0.6831057021487422,
+        "passkey_512_exact": 0.27965403663872496,
+        "passkey_512_digit": 0.33858333076954633,
+        "passkey_1024_exact": 0.027063293868263706,
+        "passkey_1024_digit": 0.21589656811769845,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.08508574106942558,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.012499999999999997
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 239.92,
+          "tok_per_s": 11270.8,
+          "latency_ms": 90.85
+        },
+        "1024": {
+          "peak_delta_mib": 446.08,
+          "tok_per_s": 11369.3,
+          "latency_ms": 180.13
+        },
+        "2048": {
+          "peak_delta_mib": 858.77,
+          "tok_per_s": 11305.2,
+          "latency_ms": 362.31
+        },
+        "4096": {
+          "peak_delta_mib": 1690.89,
+          "tok_per_s": 11165.8,
+          "latency_ms": 733.67
+        },
+        "8192": {
+          "peak_delta_mib": 3353.81,
+          "tok_per_s": 10623.0,
+          "latency_ms": 1542.32
+        }
+      }
+    },
+    "transformer_swa": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "mean": {
+        "val_ppl_512": 135.0098287731389,
+        "val_ppl_1024_stream": 126.61549489185023,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.10416666666666667,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.10729166666666667,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.11041666666666666,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.08333333333333333
+      },
+      "std": {
+        "val_ppl_512": 0.727689912521756,
+        "val_ppl_1024_stream": 0.5412943274392127,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.02835553664336708,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.014091405477571543,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.020090939085401993,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.009547032697824668
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 232.59,
+          "tok_per_s": 6998.0,
+          "latency_ms": 146.33
+        },
+        "1024": {
+          "peak_delta_mib": 429.09,
+          "tok_per_s": 7223.3,
+          "latency_ms": 283.53
+        },
+        "2048": {
+          "peak_delta_mib": 822.09,
+          "tok_per_s": 7372.9,
+          "latency_ms": 555.54
+        },
+        "4096": {
+          "peak_delta_mib": 1608.09,
+          "tok_per_s": 7270.9,
+          "latency_ms": 1126.69
+        },
+        "8192": {
+          "peak_delta_mib": 3180.09,
+          "tok_per_s": 6884.3,
+          "latency_ms": 2379.91
+        }
+      }
+    },
+    "gdn_fla": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18048688,
+      "params_non_emb": 5170864,
+      "mean": {
+        "val_ppl_512": 188.41696739996857,
+        "val_ppl_1024_stream": 179.5341078511672,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.11770833333333335,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.12083333333333333,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.08541666666666665,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.10208333333333335
+      },
+      "std": {
+        "val_ppl_512": 9.090542710197415,
+        "val_ppl_1024_stream": 8.64567398952216,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.029036166384929903,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.023454854685828544,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.013010412496663334,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.0036084391824351566
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 135.13,
+          "tok_per_s": 46972.6,
+          "latency_ms": 21.8
+        },
+        "1024": {
+          "peak_delta_mib": 235.88,
+          "tok_per_s": 83944.3,
+          "latency_ms": 24.4
+        },
+        "2048": {
+          "peak_delta_mib": 437.38,
+          "tok_per_s": 96516.7,
+          "latency_ms": 42.44
+        },
+        "4096": {
+          "peak_delta_mib": 840.38,
+          "tok_per_s": 111507.6,
+          "latency_ms": 73.47
+        },
+        "8192": {
+          "peak_delta_mib": 1646.38,
+          "tok_per_s": 110366.5,
+          "latency_ms": 148.45
+        }
+      }
+    },
+    "gdn_hybrid": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18035800,
+      "params_non_emb": 5157976,
+      "mean": {
+        "val_ppl_512": 137.11486217209188,
+        "val_ppl_1024_stream": 129.03317369200548,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.10520833333333333,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.10312499999999998,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.11041666666666666,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.07291666666666666
+      },
+      "std": {
+        "val_ppl_512": 0.21013203162146055,
+        "val_ppl_1024_stream": 0.1468420467640722,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.02260680668146949,
+        "passkey_1024_exact": 0.0,
+        "passkey_1024_digit": 0.018749999999999996,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.020090939085401993,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.015728821740147392
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 232.48,
+          "tok_per_s": 4406.3,
+          "latency_ms": 232.4
+        },
+        "1024": {
+          "peak_delta_mib": 428.98,
+          "tok_per_s": 4356.5,
+          "latency_ms": 470.1
+        },
+        "2048": {
+          "peak_delta_mib": 821.98,
+          "tok_per_s": 4449.4,
+          "latency_ms": 920.57
+        },
+        "4096": {
+          "peak_delta_mib": 1607.98,
+          "tok_per_s": 4407.7,
+          "latency_ms": 1858.55
+        },
+        "8192": {
+          "peak_delta_mib": 3180.22,
+          "tok_per_s": 4421.7,
+          "latency_ms": 3705.37
+        }
+      }
+    },
+    "tri_memory": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18027208,
+      "params_non_emb": 5149384,
+      "mean": {
+        "val_ppl_512": 134.04198270188655,
+        "val_ppl_1024_stream": 125.5956571572026,
+        "passkey_512_exact": 0.6666666666666666,
+        "passkey_512_digit": 0.7458333333333332,
+        "passkey_1024_exact": 0.6666666666666666,
+        "passkey_1024_digit": 0.759375,
+        "passkey_2048_exact": 0.65625,
+        "passkey_2048_digit": 0.7604166666666666,
+        "passkey_4096_exact": 0.6666666666666666,
+        "passkey_4096_digit": 0.7291666666666666
+      },
+      "std": {
+        "val_ppl_512": 1.3648323868577021,
+        "val_ppl_1024_stream": 1.2583141851793138,
+        "passkey_512_exact": 0.5773502691896258,
+        "passkey_512_digit": 0.4402295802570897,
+        "passkey_1024_exact": 0.5773502691896258,
+        "passkey_1024_digit": 0.4167747255712611,
+        "passkey_2048_exact": 0.5685439187081329,
+        "passkey_2048_digit": 0.40956976918875904,
+        "passkey_4096_exact": 0.5773502691896258,
+        "passkey_4096_digit": 0.46909709371657093
+      },
+      "profile": {
+        "512": {
+          "peak_delta_mib": 235.18,
+          "tok_per_s": 4401.9,
+          "latency_ms": 232.63
+        },
+        "1024": {
+          "peak_delta_mib": 432.1,
+          "tok_per_s": 4353.3,
+          "latency_ms": 470.45
+        },
+        "2048": {
+          "peak_delta_mib": 825.1,
+          "tok_per_s": 4346.9,
+          "latency_ms": 942.27
+        },
+        "4096": {
+          "peak_delta_mib": 1611.1,
+          "tok_per_s": 4355.5,
+          "latency_ms": 1880.84
+        },
+        "8192": {
+          "peak_delta_mib": 3183.85,
+          "tok_per_s": 4414.7,
+          "latency_ms": 3711.26
+        }
+      }
+    },
+    "tri_memory_wy": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18038920,
+      "params_non_emb": 5161096,
+      "mean": {
+        "val_ppl_512": 136.64358139004574,
+        "val_ppl_1024_stream": 128.2370888948169,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.23750000000000002,
+        "passkey_1024_exact": 0.010416666666666666,
+        "passkey_1024_digit": 0.25416666666666665,
+        "passkey_2048_exact": 0.020833333333333332,
+        "passkey_2048_digit": 0.2604166666666667,
+        "passkey_4096_exact": 0.010416666666666666,
+        "passkey_4096_digit": 0.23124999999999998
+      },
+      "std": {
+        "val_ppl_512": 0.8117383022908937,
+        "val_ppl_1024_stream": 0.8121923945306574,
+        "passkey_512_exact": 0.0,
+        "passkey_512_digit": 0.2006580969584831,
+        "passkey_1024_exact": 0.018042195912175808,
+        "passkey_1024_digit": 0.2735818071589069,
+        "passkey_2048_exact": 0.036084391824351615,
+        "passkey_2048_digit": 0.2886751345948129,
+        "passkey_4096_exact": 0.018042195912175808,
+        "passkey_4096_digit": 0.2652386896740368
+      },
+      "profile": {}
+    }
+  }
+}

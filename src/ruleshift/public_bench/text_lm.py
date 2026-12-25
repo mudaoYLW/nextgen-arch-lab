@@ -186,10 +186,16 @@ def profile_streaming_memory_and_speed(
     lengths: tuple[int, ...] = (512, 1024, 2048, 4096, 8192),
     batch_size: int = 2,
     vocab_size: int = GPT2_VOCAB_PADDED,
+    chunk_size: int | None = None,
+    return_last_only: bool = True,
     device: torch.device,
     use_bf16: bool = True,
 ) -> dict[str, dict[str, float]]:
-    """Measure peak inference VRAM (MiB) and streaming throughput (tok/s) across context lengths."""
+    """Measure peak inference VRAM (MiB) and streaming throughput (tok/s) across context lengths.
+
+    With `return_last_only=True` (default), only the final token's vocabulary logits are projected,
+    isolating true persistent KV-cache (`O(T)`) vs recurrent/episodic state (`O(1)`) memory growth.
+    """
     model.eval()
     if use_bf16 and device.type == "cuda":
         major, _ = torch.cuda.get_device_capability(device)
@@ -206,13 +212,15 @@ def profile_streaming_memory_and_speed(
                 torch.cuda.reset_peak_memory_stats(device)
                 base_mem = torch.cuda.memory_allocated(device)
                 with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=amp_on):
-                    _ = model.forward_streaming(x[:, : min(L, 128)])
+                    _ = model.forward_streaming(
+                        x[:, : min(L, 128)], chunk_size=chunk_size, return_last_only=return_last_only
+                    )
                 torch.cuda.synchronize()
                 torch.cuda.reset_peak_memory_stats(device)
                 base_mem = torch.cuda.memory_allocated(device)
             t0 = time.perf_counter()
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
-                _ = model.forward_streaming(x)
+                _ = model.forward_streaming(x, chunk_size=chunk_size, return_last_only=return_last_only)
             if device.type == "cuda":
                 torch.cuda.synchronize()
                 peak_mib = (torch.cuda.max_memory_allocated(device) - base_mem) / (1024.0 * 1024.0)

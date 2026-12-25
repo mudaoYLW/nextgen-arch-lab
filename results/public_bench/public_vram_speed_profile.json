@@ -1,0 +1,265 @@
+{
+  "config": {
+    "models": "transformer_rope,transformer_swa,gdn_fla,gdn_hybrid,tri_memory,tri_memory_wy",
+    "d_model": 256,
+    "n_layers": 6,
+    "n_heads": 4,
+    "window_size": 64,
+    "chunk_size": 64,
+    "epi_bank_size": 256,
+    "batch_size": 8,
+    "lengths": "512,1024,2048,4096,8192,16384,32768",
+    "device": "auto",
+    "no_bf16": false,
+    "out": "/content/phase2_out/public_vram_speed_profile.json"
+  },
+  "gpu": "Tesla T4",
+  "profiles": {
+    "transformer_rope": {
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "lengths": {
+        "512": {
+          "peak_delta_mib": 72.14,
+          "tok_per_s": 62843.5,
+          "latency_ms": 65.18
+        },
+        "1024": {
+          "peak_delta_mib": 108.14,
+          "tok_per_s": 60989.8,
+          "latency_ms": 134.32
+        },
+        "2048": {
+          "peak_delta_mib": 189.95,
+          "tok_per_s": 64010.0,
+          "latency_ms": 255.96
+        },
+        "4096": {
+          "peak_delta_mib": 367.35,
+          "tok_per_s": 64506.5,
+          "latency_ms": 507.98
+        },
+        "8192": {
+          "peak_delta_mib": 722.13,
+          "tok_per_s": 51097.2,
+          "latency_ms": 1282.58
+        },
+        "16384": {
+          "peak_delta_mib": 1431.69,
+          "tok_per_s": 31013.6,
+          "latency_ms": 4226.28
+        },
+        "32768": {
+          "peak_delta_mib": 2850.81,
+          "tok_per_s": 16689.1,
+          "latency_ms": 15707.47
+        }
+      }
+    },
+    "transformer_swa": {
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "lengths": {
+        "512": {
+          "peak_delta_mib": 45.07,
+          "tok_per_s": 57229.8,
+          "latency_ms": 71.57
+        },
+        "1024": {
+          "peak_delta_mib": 45.07,
+          "tok_per_s": 61467.9,
+          "latency_ms": 133.27
+        },
+        "2048": {
+          "peak_delta_mib": 45.07,
+          "tok_per_s": 60540.2,
+          "latency_ms": 270.63
+        },
+        "4096": {
+          "peak_delta_mib": 45.07,
+          "tok_per_s": 63107.0,
+          "latency_ms": 519.25
+        },
+        "8192": {
+          "peak_delta_mib": 45.07,
+          "tok_per_s": 61420.2,
+          "latency_ms": 1067.01
+        },
+        "16384": {
+          "peak_delta_mib": 45.07,
+          "tok_per_s": 62215.8,
+          "latency_ms": 2106.73
+        },
+        "32768": {
+          "peak_delta_mib": 45.07,
+          "tok_per_s": 62500.8,
+          "latency_ms": 4194.25
+        }
+      }
+    },
+    "gdn_fla": {
+      "params_total": 18048688,
+      "params_non_emb": 5170864,
+      "lengths": {
+        "512": {
+          "peak_delta_mib": 39.44,
+          "tok_per_s": 32158.3,
+          "latency_ms": 127.37
+        },
+        "1024": {
+          "peak_delta_mib": 39.44,
+          "tok_per_s": 31801.1,
+          "latency_ms": 257.6
+        },
+        "2048": {
+          "peak_delta_mib": 39.44,
+          "tok_per_s": 32700.5,
+          "latency_ms": 501.03
+        },
+        "4096": {
+          "peak_delta_mib": 39.44,
+          "tok_per_s": 32185.6,
+          "latency_ms": 1018.09
+        },
+        "8192": {
+          "peak_delta_mib": 39.44,
+          "tok_per_s": 33465.7,
+          "latency_ms": 1958.3
+        },
+        "16384": {
+          "peak_delta_mib": 39.44,
+          "tok_per_s": 32935.6,
+          "latency_ms": 3979.65
+        },
+        "32768": {
+          "peak_delta_mib": 39.44,
+          "tok_per_s": 32433.9,
+          "latency_ms": 8082.41
+        }
+      }
+    },
+    "gdn_hybrid": {
+      "params_total": 18035800,
+      "params_non_emb": 5157976,
+      "lengths": {
+        "512": {
+          "peak_delta_mib": 44.5,
+          "tok_per_s": 36867.5,
+          "latency_ms": 111.1
+        },
+        "1024": {
+          "peak_delta_mib": 44.5,
+          "tok_per_s": 36735.8,
+          "latency_ms": 223.0
+        },
+        "2048": {
+          "peak_delta_mib": 44.5,
+          "tok_per_s": 37216.2,
+          "latency_ms": 440.24
+        },
+        "4096": {
+          "peak_delta_mib": 44.5,
+          "tok_per_s": 37149.1,
+          "latency_ms": 882.07
+        },
+        "8192": {
+          "peak_delta_mib": 44.5,
+          "tok_per_s": 36786.1,
+          "latency_ms": 1781.54
+        },
+        "16384": {
+          "peak_delta_mib": 44.5,
+          "tok_per_s": 36798.4,
+          "latency_ms": 3561.89
+        },
+        "32768": {
+          "peak_delta_mib": 44.5,
+          "tok_per_s": 37413.7,
+          "latency_ms": 7006.62
+        }
+      }
+    },
+    "tri_memory": {
+      "params_total": 18027208,
+      "params_non_emb": 5149384,
+      "lengths": {
+        "512": {
+          "peak_delta_mib": 54.22,
+          "tok_per_s": 34814.4,
+          "latency_ms": 117.65
+        },
+        "1024": {
+          "peak_delta_mib": 54.22,
+          "tok_per_s": 34683.0,
+          "latency_ms": 236.2
+        },
+        "2048": {
+          "peak_delta_mib": 54.22,
+          "tok_per_s": 36285.7,
+          "latency_ms": 451.53
+        },
+        "4096": {
+          "peak_delta_mib": 54.22,
+          "tok_per_s": 36688.7,
+          "latency_ms": 893.14
+        },
+        "8192": {
+          "peak_delta_mib": 54.22,
+          "tok_per_s": 35516.2,
+          "latency_ms": 1845.24
+        },
+        "16384": {
+          "peak_delta_mib": 54.22,
+          "tok_per_s": 36368.9,
+          "latency_ms": 3603.96
+        },
+        "32768": {
+          "peak_delta_mib": 54.22,
+          "tok_per_s": 36865.2,
+          "latency_ms": 7110.88
+        }
+      }
+    },
+    "tri_memory_wy": {
+      "params_total": 18038920,
+      "params_non_emb": 5161096,
+      "lengths": {
+        "512": {
+          "peak_delta_mib": 56.6,
+          "tok_per_s": 28413.4,
+          "latency_ms": 144.16
+        },
+        "1024": {
+          "peak_delta_mib": 56.6,
+          "tok_per_s": 27173.9,
+          "latency_ms": 301.47
+        },
+        "2048": {
+          "peak_delta_mib": 56.6,
+          "tok_per_s": 27034.7,
+          "latency_ms": 606.04
+        },
+        "4096": {
+          "peak_delta_mib": 56.6,
+          "tok_per_s": 28224.6,
+          "latency_ms": 1160.97
+        },
+        "8192": {
+          "peak_delta_mib": 56.6,
+          "tok_per_s": 28327.7,
+          "latency_ms": 2313.5
+        },
+        "16384": {
+          "peak_delta_mib": 56.6,
+          "tok_per_s": 28235.7,
+          "latency_ms": 4642.06
+        },
+        "32768": {
+          "peak_delta_mib": 56.6,
+          "tok_per_s": 28325.9,
+          "latency_ms": 9254.58
+        }
+      }
+    }
+  }
+}

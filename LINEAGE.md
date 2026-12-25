@@ -14,9 +14,9 @@ flowchart TD
     P1B["Phase 1b: 自建纯 Token 流 D5 (A10 TriMemory)<br/>提出无环三元记忆层 (SWA + GDN + 覆写 KV)<br/>⚠️ 审计发现: 词表分段 + 三基线配置受限 + 无正向缩放"]
     P1C["Phase 1c: 真实 STS2 D6 (6 臂 20M + A12 原型)<br/>建成 Rust/Triton/CUDA Graph 引擎; 证伪纯 GDN 与无约束循环 RCOT<br/>⚠️ 审计发现: 单种子方差 + 未收敛(WR<=1%) + A11 辅助监督未对照"]
     RST["2026-12-25 方法论审计与重置 (AUDIT_AND_RESET.md)<br/>暂停 STS2 特化原型 A12-LWM / A12-TCR; 确立 3 种子 + 公平/官方基线铁律"]
-    P2A["Phase 2 Step 2A: Domain 5 公平复审 (3 种子)<br/>修复 M0-Full / M1-GDN(逐 token 门控) / M2-Titans / S5 噪声"]
-    P2B["Phase 2 Step 2B: 公认合成基准 (3 种子)<br/>Official MQAR (Zoology, V=8192) + 4x 外推 + 超容量覆写压力测试"]
-    P2C["Phase 2 Step 2C: 真实自然语言建模 + Passkey<br/>标准英文语料 PPL + 1K-8K 检索 + 显存/吞吐剖析 (对标 SDPA & 官方 fla GDN)"]
+    P2A["Phase 2a: Domain 5 基线与噪声代码修复 (单测验证)<br/>修复逐 token WY GDN / Titans / GPT-2 init / S5 30% 噪声; 停用词表分段玩具流"]
+    P2B["Phase 2b: 公认合成基准 (3 种子, V=1024 共享词表)<br/>Zoology MQAR (16x: 80.4% vs 33.4/25.2%) + Overwrite (4x: 64.3% vs 33.3%)<br/>⚠️ 暴露 M<kv 淘汰悬崖 (跌至 24.7% / 9.1%, 低于纯 GDN)"]
+    P2C["Phase 2c: WikiText-103 真实英文 LM + Passkey + 32K 显存剖面 (3 种子)<br/>PPL@512/1024 134.04/125.60 优于 RoPE/GDN; 2/3 种子 4096 Passkey 97-100%;<br/>32K 状态显存低 52.6x, 但预训练慢 1.76x 且存在 SFT 相变方差"]
 
     P1A --> P1B --> P1C --> RST --> P2A --> P2B --> P2C
 ```
@@ -30,7 +30,7 @@ flowchart TD
 | **Gen 0：`B0–B4`** | D1–D3 合成沙盒 | 复现 PPO / Fast-LoRA / GDN / Titans / TTT 基线 | `B0–B4` 在未见规则上停滞在 `0–36.5%` | 基线为纯 on-policy 无规划且因每 10 局清 buffer 静默丢掉 20% 预训练局，不能与带 replay + lookahead 的 `A` 系列直接公平比较 | 历史归档 | [01](docs/01_baseline_diagnosis.md) |
 | **Gen 1：`A1–A6`** | D1 Card · D2 Grid | 快权重动力学残差 + 冻结慢价值推演 | 沙盒内可在 1–25 局适应反转规则 | D1 存在训练/测试世界族泄漏；Exam 2 零遗忘因评测前重置快状态呈同义反复；Exam 4 真实噪声为 `12.5%`（非 `50%`） | 历史归档 | [02](docs/02_cdv_net_breakthrough.md)–[06](docs/06_a6_entity_triple_fast.md) |
 | **Gen 1.5：`A7–A9.2`** | D1–D4 `RuleShift-Scale` | 等变实体动力学 → 去除 Kronecker 的纯 PyTorch 块更新与块迹稳定 GDN | D4 `24K → 9.47M` 从 `14.4%` 升至 `70.0%`；沉淀了可迁移的块迹稳定 GDN 原语 | 扩参同时放大 `slot_dim` 与 `kv_capacity_ent`，未做固定 KV 对照；`fast_memory_floats()` 未计入预分配显存 | 历史归档 | [07](docs/07_domain3_symbolic_seq.md)–[10](docs/10_a9_scalable_delta_world_transformer.md) |
-| **Gen 1.8：`A10-Stream`** | D5 `RuleShift-Stream` | **纯 Token 流无环三元记忆层 `TriMemoryFastLayer`**（SWA + 逐 token 门控 Delta + 内容覆写 KV） | 原基准上 `1.2M/16M/59M` 综合 `82.5% / 74.9% / 81.7%` | 原基准存在词表分段与 `S5` 噪声 bug；`M0-Full / M1-GDN / M2-Titans` 三基线存在严重实现/配置劣势；`A10` 自身无正向缩放且 `S1` 组合项未解出 | **保留核心层，进入 Phase 2A 公平复审** | [11](docs/11_a10_pure_token_tri_memory_transformer.md) |
+| **Gen 1.8：`A10-Stream`** | D5 `RuleShift-Stream` | **纯 Token 流无环三元记忆层 `TriMemoryFastLayer`**（SWA + 逐 token 门控 Delta + 内容覆写 KV） | 原基准上 `1.2M/16M/59M` 综合 `82.5% / 74.9% / 81.7%` | 原基准存在词表分段与 `S5` 噪声 bug；`M0-Full / M1-GDN / M2-Titans` 三基线存在严重实现/配置劣势；`A10` 自身无正向缩放且 `S1` 组合项未解出 | **代码缺陷已修复；核心原语转入 Phase 2 公开基准验证** | [11](docs/11_a10_pure_token_tri_memory_transformer.md) |
 | **Gen 2–3：`A10 / GDN / A11 / RCOT` + L3/V4 引擎** | D6 真实 STS2 (`20M`) | 实机验证记忆、23 维物理世界模型与共享循环；建成 Rust Rayon + Triton + CUDA Graph 高速引擎 | 工程提速 `4–6×`（`4,000–6,121 dec/s`）；证伪纯 `GDN (-4.18 层)` 与无约束共享循环 `RCOT (R>1 漂移)`；定位 `PERMUTE` 快键污染 | 全 6 臂仅单种子 `seed=42` 且未收敛（WR `0–1%`）；`14M–20M` 均值 `LV6 (26.02) > A11 (25.96)`；`A11 EMA0.999` 跌至 `26.77`；`A11` 靠未控制的 23 维物理 + PRIV V-distill 而非规划头（`plan_scale=0.00238`，关规划反升）；`A10` Sys3 消融为噪声 | 引擎保留；架构结论按审计降级归档 | [12](docs/12_domain6_sts2_4arm_2m.md)–[14](docs/14_domain6_sts2_nextgen_6arm_20m.md) |
 | **Gen 4：`A12-LWM` / `A12-TCR`** | D6 真实 STS2 | 4 步手牌潜束搜索与 27 维 STS2 物理自批判循环 | 仅完成源码与单测，未训练 | 强耦合 STS2 领域规则（7–10 loss），且前置 `LV6 + aux` 对照未完成，偏离通用架构目标 | **已暂停归档** | — |
-| **Phase 2（Route A）** | D5 公平复审 + **MQAR** + **真实英文 LM PPL & Passkey** | 以 `TriMemoryFastLayer` 为唯一待检验通用原语，直面 **SDPA Full-Attention (RoPE/NoPE)**、**SWA** 与 **逐 Token Gated DeltaNet（含官方 `fla`）** | *进行中（全部 3 种子 `mean ± std`，零词表捷径，等监督、等参数）* | 将如实记录 `TriMemory` 的真实优势区间与落后区间 | **当前活跃主线** | `docs/15_fair_audit_and_public_benchmarks.md` *(待生成)* |
+| **Phase 2（Route A）** | **Zoology MQAR** + **Stateful Overwrite** + **WikiText-103 LM & Passkey** | 以 `TriMemoryFastLayer`（`SWA + A10`）直面 **SDPA RoPE/NoPE/SWA**、**官方 `fla` GDN** 与同排布 **`gdn_hybrid`**（3 种子，`<1.2%` 参数差） | MQAR `16×: 80.4±0.8%`（vs `33.4/32.7/25.2%`）；Overwrite `4×: 64.3±4.2%`（`stale=0.1%`）；WT103 `PPL@512/1024 = 134.04/125.60`（7 组最低）；`2/3` 种子 `4096` Passkey `96.9–100%`；`32K` 状态显存 `54.2 MiB`（低 `52.6×`） | 明确暴露 3 项边界：(1) `M < kv` 淘汰悬崖反跌至纯 GDN 以下（`24.7% / 9.1%`）；(2) eager 版预训练比 `transformer_rope` 慢 `1.76×`；(3) 250 步 SFT 存在相变方差，`100M+` 缩放与 `SWA + fla GDN` 对照待验 | **阶段验证完成；下一重点：溢出蒸馏（Sys3→Sys2）与 Triton 算子** | [15](docs/15_fair_audit_and_public_benchmarks.md) |
