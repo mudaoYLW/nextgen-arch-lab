@@ -8,7 +8,7 @@
 
 ## 当前主线成果：Phase 2（Route A — 3 种子公认公开基准实测）
 
-Phase 2 彻底剥离 STS2 领域硬编码与自建“不相交词表”捷径，严格执行 [**`AUDIT_AND_RESET.md`**](AUDIT_AND_RESET.md) 四条铁律（全部 3 训练种子 `42/123/777` `mean ± std`、strict 1-mixer-per-block 等参数量、官方 `fla.layers.GatedDeltaNet` 与 PyTorch FlashAttention SDPA 对照、零夸张叙事）。完整机制剖析与逐种子明细见 [**`docs/15_fair_audit_and_public_benchmarks.md`**](docs/15_fair_audit_and_public_benchmarks.md)，全部原始数据归档于 [`results/public_bench/`](results/public_bench/)。
+Phase 2 彻底剥离 STS2 领域硬编码与自建“不相交词表”捷径，严格执行 [**`AUDIT_AND_RESET.md`**](AUDIT_AND_RESET.md) 四条铁律（全部 3 训练种子 `42/123/777` `mean ± std`、strict 1-mixer-per-block 等参数量、官方 `fla.layers.GatedDeltaNet` 与 PyTorch FlashAttention SDPA 对照、零夸张叙事）。完整 3 种子实测报告见 [**`docs/15_fair_audit_and_public_benchmarks.md`**](docs/15_fair_audit_and_public_benchmarks.md)，形式化数学推导与 V2 溢出蒸馏预注册设计见 [**`docs/16_trimemory_theory_and_overflow_distillation.md`**](docs/16_trimemory_theory_and_overflow_distillation.md)，全部原始数据归档于 [`results/public_bench/`](results/public_bench/)。
 
 > **Domain 5 代码修复说明**：审计指出的 `src/ruleshift/stream/` 三处基线缺陷（`M1-GDN` 逐 token WY 递推、`M2-Titans` 移除 `/ C` 缩放、统一 GPT-2/LLaMA 初始化）与 `S5` 精确 `30.0%` 噪声均已修复并通过本地单测；鉴于原 Domain 5 本身存在词表 ID 分段，GPU 算力全部投入下列无词表分段的公认公开基准与真实英文语料。
 
