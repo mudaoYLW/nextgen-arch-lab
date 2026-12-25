@@ -57,7 +57,7 @@ def prepare_wikitext103_tokens(cache_dir: str | Path) -> tuple[np.ndarray, np.nd
     from datasets import load_dataset
 
     encode, _, eot = get_gpt2_encoder()
-    ds = load_dataset("wikitext", "wikitext-103-raw-v1")
+    ds = load_dataset("Salesforce/wikitext", "wikitext-103-raw-v1")
 
     def _tokenize_split(split_name: str, out_file: Path) -> np.ndarray:
         ids: list[int] = []
