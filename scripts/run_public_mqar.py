@@ -130,13 +130,16 @@ def train_and_eval_mqar_arm(
     use_bf16: bool,
     use_compile: bool,
 ) -> dict:
-    # Support optional "@M=32" suffix on arch name to test constrained episodic bank sizes explicitly
-    if "@M=" in arch_spec:
-        arch, m_str = arch_spec.split("@M=", 1)
+    # Support optional "@M=32" and "@nocons" suffixes on arch name for capacity & consolidation ablations
+    arch = arch_spec
+    eff_epi = int(epi_bank_size)
+    v2_evict_cons = True
+    if "@nocons" in arch:
+        arch = arch.replace("@nocons", "")
+        v2_evict_cons = False
+    if "@M=" in arch:
+        arch, m_str = arch.split("@M=", 1)
         eff_epi = int(m_str)
-    else:
-        arch = arch_spec
-        eff_epi = int(epi_bank_size)
 
     torch.manual_seed(seed)
     np.random.seed(seed)
@@ -148,13 +151,14 @@ def train_and_eval_mqar_arm(
         window_size=window_size,
         chunk_size=chunk_size,
         epi_bank_size=eff_epi,
+        v2_evict_consolidate=v2_evict_cons,
     )
     model = build_public_model(arch, cfg).to(device)
     n_params_total = model.num_parameters(exclude_embeddings=False)
     n_params_non_emb = model.num_parameters(exclude_embeddings=True)
 
     train_model = model
-    if use_compile and device.type == "cuda" and arch != "gdn_fla":
+    if use_compile and device.type == "cuda" and not arch.startswith("gdn_fla"):
         for i in range(len(model.blocks)):
             model.blocks[i] = torch.compile(model.blocks[i])
 
@@ -249,7 +253,7 @@ def train_and_eval_mqar_arm(
         torch.cuda.synchronize()
     train_s = time.perf_counter() - t0
 
-    if use_compile and device.type == "cuda" and arch != "gdn_fla":
+    if use_compile and device.type == "cuda" and not arch.startswith("gdn_fla"):
         for i in range(len(model.blocks)):
             if hasattr(model.blocks[i], "_orig_mod"):
                 model.blocks[i] = model.blocks[i]._orig_mod
@@ -365,10 +369,10 @@ def main() -> None:
         torch.backends.cudnn.allow_tf32 = True
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
-    # Skip gdn_fla gracefully if fla is unavailable
-    if "gdn_fla" in models and not has_official_fla():
-        print("[INFO] `flash-linear-attention` not installed; skipping `gdn_fla`.", flush=True)
-        models = [m for m in models if m != "gdn_fla"]
+    # Skip gdn_fla* gracefully if fla is unavailable
+    if any(m.startswith("gdn_fla") for m in models) and not has_official_fla():
+        print("[INFO] `flash-linear-attention` not installed; skipping `gdn_fla*`.", flush=True)
+        models = [m for m in models if not m.startswith("gdn_fla")]
 
     seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
     extrap_specs: list[tuple[int, int]] = []

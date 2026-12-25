@@ -32,6 +32,7 @@ LOCAL_PUBLIC_ARCHS = (
     "gdn_hybrid",
     "tri_memory",
     "tri_memory_wy",
+    "tri_memory_v2",
 )
 
 
@@ -130,6 +131,95 @@ def test_public_models_parameter_parity_and_finite_grads() -> None:
         for name, p in m.named_parameters():
             if p.grad is not None:
                 assert torch.isfinite(p.grad).all(), f"Non-finite grad in {arch}.{name}"
+
+
+def test_tri_memory_v2_capacity_dropout_causality_and_grads() -> None:
+    """Verify TriMemoryV2 maintains strict causality and finite gradients under active STE Top-K eviction."""
+    torch.manual_seed(11)
+    T, t_cut = 64, 33
+    x1 = torch.randint(1, 256, (2, T))
+    x2 = x1.clone()
+    x2[:, t_cut:] = (x2[:, t_cut:] + 19) % 255 + 1
+    cfg = PublicModelConfig(
+        vocab_size=256,
+        d_model=64,
+        n_layers=2,
+        n_heads=4,
+        window_size=16,
+        chunk_size=16,
+        epi_bank_size=12,  # strictly < T so Top-K eviction is guaranteed active!
+        v2_p_zero=0.25,
+        v2_p_tight=0.50,
+    )
+    m = build_public_model("tri_memory_v2", cfg)
+    # Deterministic RNG replay verifies strict causality even under train() stochastic capacity masks
+    torch.manual_seed(99)
+    y1 = m(x1)
+    torch.manual_seed(99)
+    y2 = m(x2)
+    diff = float((y1[:, :t_cut] - y2[:, :t_cut]).detach().abs().max())
+    assert diff < 1e-5, f"V2 train-mode STE Top-K causality failure: diff={diff}"
+
+    # Verify gradients reach BOTH write_proj and System-2 decay/beta gates cleanly
+    loss = y1.square().mean()
+    loss.backward()
+    tri = m.blocks[1].mixer
+    assert tri.write_proj.weight.grad is not None and float(tri.write_proj.weight.grad.abs().sum()) > 0.0
+    assert tri.decay_proj.weight.grad is not None and float(tri.decay_proj.weight.grad.abs().sum()) > 0.0
+    assert tri.beta_proj.weight.grad is not None and float(tri.beta_proj.weight.grad.abs().sum()) > 0.0
+    for name, p in m.named_parameters():
+        if p.grad is not None:
+            assert torch.isfinite(p.grad).all(), f"Non-finite grad in tri_memory_v2.{name}"
+
+
+def test_tri_memory_v2_eviction_consolidation_recovers_alive_and_blocks_stale() -> None:
+    """Verify streaming eviction consolidation refreshes alive evicted slots into M while blocking overwritten stale slots."""
+    from ruleshift.public_bench.models import TriMemoryV2Layer
+    from ruleshift.stream.models import TriMemoryState
+
+    torch.manual_seed(0)
+    layer = TriMemoryV2Layer(d_model=16, n_heads=1, chunk_size=1, epi_bank_size=2, epi_write_thresh=0.05)
+    layer.eval()
+    d = 16
+    k0 = F.normalize(torch.eye(1, d), p=2, dim=-1)               # [1, d] unit e_0
+    k1 = F.normalize(torch.roll(torch.eye(1, d), 1, dims=-1), p=2, dim=-1)  # unit e_1
+    v0 = torch.full((1, d), 3.0)
+    v1 = torch.full((1, d), -2.0)
+
+    # Case 1: Alive slot 0 (w=0.6) gets evicted by incoming token with higher write weight (w~0.99)
+    with torch.no_grad():
+        layer.write_proj.weight.zero_()
+        layer.write_proj.bias.fill_(5.0)  # sigmoid(5) ~ 0.993 > 0.6
+        layer.qkvg_proj.weight.zero_()
+        # Incoming token projects k_new = e_2 (orthogonal to e_0, e_1 so zero overwrite hazard!)
+        layer.qkvg_proj.weight[d + 2, 0] = 1.0  # k_new along e_2
+        layer.cons_logit.fill_(5.0)             # eta_cons ~ 0.993
+
+        st_alive = TriMemoryState(
+            M=torch.zeros(1, 1, d, d),
+            bank_k=torch.stack([k0, k1], dim=1).unsqueeze(0),           # [1, 1, 2, d]
+            bank_v=torch.stack([v0, v1], dim=1).unsqueeze(0),           # [1, 1, 2, d]
+            bank_w=torch.tensor([[[0.6, 0.9]]]),                        # slot 0 is weakest alive slot
+            step_count=2,
+        )
+        u_in = torch.zeros(1, 1, d)
+        u_in[0, 0, 0] = 1.0
+        _, st_after = layer.forward_streaming_chunk(u_in, st_alive)
+        # System 2 M should now recover v0 when queried with k0!
+        recalled = torch.matmul(k0, st_after.M[0, 0].T)
+        assert float((recalled - 0.6 * v0).abs().max()) < 0.2, f"Alive evicted slot not consolidated into M: {recalled[0, :4]}"
+
+        # Case 2: Overwritten stale slot 0 (w=1e-5 < 1e-3) gets replaced -> ZERO stale transfer into M!
+        st_stale = TriMemoryState(
+            M=torch.zeros(1, 1, d, d),
+            bank_k=torch.stack([k0, k1], dim=1).unsqueeze(0),
+            bank_v=torch.stack([v0, v1], dim=1).unsqueeze(0),
+            bank_w=torch.tensor([[[1e-5, 0.9]]]),
+            step_count=2,
+        )
+        _, st_after_stale = layer.forward_streaming_chunk(u_in, st_stale)
+        recalled_stale = torch.matmul(k0, st_after_stale.M[0, 0].T)
+        assert float(recalled_stale.abs().max()) < 1e-4, f"Stale slot leaked into M: {recalled_stale[0, :4]}"
 
 
 def test_passkey_batch_alignment() -> None:

@@ -162,7 +162,7 @@ def train_and_eval_text_lm_arm(
     n_params_non_emb = model.num_parameters(exclude_embeddings=True)
 
     train_model = model
-    if use_compile and device.type == "cuda" and arch != "gdn_fla":
+    if use_compile and device.type == "cuda" and not arch.startswith("gdn_fla"):
         for i in range(len(model.blocks)):
             model.blocks[i] = torch.compile(model.blocks[i])
 
@@ -232,7 +232,7 @@ def train_and_eval_text_lm_arm(
         torch.cuda.synchronize()
     pretrain_s = time.perf_counter() - t0
 
-    if use_compile and device.type == "cuda" and arch != "gdn_fla":
+    if use_compile and device.type == "cuda" and not arch.startswith("gdn_fla"):
         for i in range(len(model.blocks)):
             if hasattr(model.blocks[i], "_orig_mod"):
                 model.blocks[i] = model.blocks[i]._orig_mod
@@ -248,7 +248,7 @@ def train_and_eval_text_lm_arm(
     )
 
     if passkey_sft_steps > 0:
-        if use_compile and device.type == "cuda" and arch != "gdn_fla":
+        if use_compile and device.type == "cuda" and not arch.startswith("gdn_fla"):
             for i in range(len(model.blocks)):
                 model.blocks[i] = torch.compile(model.blocks[i])
         sft_lr = lr * 0.5
@@ -281,7 +281,7 @@ def train_and_eval_text_lm_arm(
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 opt.step()
 
-        if use_compile and device.type == "cuda" and arch != "gdn_fla":
+        if use_compile and device.type == "cuda" and not arch.startswith("gdn_fla"):
             for i in range(len(model.blocks)):
                 if hasattr(model.blocks[i], "_orig_mod"):
                     model.blocks[i] = model.blocks[i]._orig_mod
@@ -381,9 +381,9 @@ def main() -> None:
         torch.backends.cudnn.allow_tf32 = True
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
-    if "gdn_fla" in models and not has_official_fla():
-        print("[INFO] `flash-linear-attention` not installed; skipping `gdn_fla`.", flush=True)
-        models = [m for m in models if m != "gdn_fla"]
+    if any(m.startswith("gdn_fla") for m in models) and not has_official_fla():
+        print("[INFO] `flash-linear-attention` not installed; skipping `gdn_fla*`.", flush=True)
+        models = [m for m in models if not m.startswith("gdn_fla")]
 
     seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
     pk_lens = tuple(int(x.strip()) for x in args.passkey_lengths.split(",") if x.strip())

@@ -38,8 +38,8 @@ def main() -> None:
 
     device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device)
     models = [m.strip() for m in args.models.split(",") if m.strip()]
-    if "gdn_fla" in models and not has_official_fla():
-        models = [m for m in models if m != "gdn_fla"]
+    if not has_official_fla():
+        models = [m for m in models if not m.startswith("gdn_fla")]
     lengths = tuple(int(x.strip()) for x in args.lengths.split(",") if x.strip())
 
     cfg = PublicModelConfig(
