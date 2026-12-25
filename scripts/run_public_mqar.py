@@ -158,7 +158,19 @@ def train_and_eval_mqar_arm(
         for i in range(len(model.blocks)):
             model.blocks[i] = torch.compile(model.blocks[i])
 
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.05)
+    decay_p = [
+        p for n, p in model.named_parameters()
+        if p.requires_grad and p.ndim >= 2 and "tok_emb" not in n and "lm_head" not in n
+    ]
+    nodecay_p = [
+        p for n, p in model.named_parameters()
+        if p.requires_grad and not (p.ndim >= 2 and "tok_emb" not in n and "lm_head" not in n)
+    ]
+    opt = torch.optim.AdamW(
+        [{"params": decay_p, "weight_decay": 0.05}, {"params": nodecay_p, "weight_decay": 0.0}],
+        lr=lr,
+        betas=(0.9, 0.95),
+    )
     warmup = max(50, steps // 10)
     amp_dtype = _select_amp_dtype(device, use_bf16)
     amp_on = amp_dtype != torch.float32
