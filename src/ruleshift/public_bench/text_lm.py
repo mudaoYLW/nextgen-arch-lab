@@ -101,6 +101,18 @@ class PasskeyBatch:
     depths: list[float]         # relative insertion depth in (0, 1)
 
 
+PASSKEY_TEMPLATES: tuple[tuple[str, str, str], ...] = (
+    # Train templates (0..3)
+    ("\nThe secret passkey is", ".\n", "\nWhat is the secret passkey? The secret passkey is"),
+    ("\nRemember the vault code:", ".\n", "\nRecall the vault code:"),
+    ("\nConfidential access PIN =", ".\n", "\nEnter the confidential access PIN ="),
+    ("\nArchive verification key is", ".\n", "\nProvide the archive verification key:"),
+    # Held-out / paraphrase test templates (4..5)
+    ("\nEmergency override digits:", ".\n", "\nRepeat the emergency override digits:"),
+    ("\nSecurity token sequence is", ".\n", "\nState the security token sequence:"),
+)
+
+
 def generate_passkey_batch(
     haystack_tokens: np.ndarray,
     encode_fn: Callable[[str], list[int]],
@@ -111,37 +123,43 @@ def generate_passkey_batch(
     min_depth: float = 0.05,
     max_depth: float = 0.85,
     n_digits: int = 5,
+    multi_template: bool = False,
+    template_split: str = "all",
     device: str | torch.device = "cpu",
 ) -> PasskeyBatch:
     """Embed a random `n_digits` passkey inside real English WikiText-103 haystack tokens.
 
-    Format:
-      [haystack prefix] + "\\nThe secret passkey is 4 8 2 9 1.\\n" + [haystack suffix]
-      + "\\nWhat is the secret passkey? The secret passkey is " + "4 8 2 9 1"
-
-    Using space-separated single digits ensures every digit is a single unambiguous token under
-    GPT-2 BPE (or any whitespace/char tokenizer), avoiding multi-digit BPE tokenization variance.
+    When `multi_template=True`, samples from diverse natural-language phrasings (`template_split` in
+    `{"train" (0..3), "heldout" (4..5), "all" (0..5)}`) so write gates cannot rely on a single literal trigger.
+    Using space-separated single digits ensures every digit is a single unambiguous token under GPT-2 BPE.
     """
-    prefix_toks = encode_fn("\nThe secret passkey is")
-    mid_toks = encode_fn(".\n")
-    query_toks = encode_fn("\nWhat is the secret passkey? The secret passkey is")
+    if not multi_template:
+        tpl_pool = [PASSKEY_TEMPLATES[0]]
+    elif template_split == "train":
+        tpl_pool = list(PASSKEY_TEMPLATES[:4])
+    elif template_split == "heldout":
+        tpl_pool = list(PASSKEY_TEMPLATES[4:])
+    else:
+        tpl_pool = list(PASSKEY_TEMPLATES)
+
+    encoded_pool = [(encode_fn(p), encode_fn(m), encode_fn(q)) for p, m, q in tpl_pool]
     space_digit_ids = [encode_fn(f" {d}")[-1] for d in range(10)]
-
-    needle_len = len(prefix_toks) + n_digits + len(mid_toks)
-    tail_len = len(query_toks) + n_digits
-    avail_hay = (seq_len + 1) - needle_len - tail_len
-    if avail_hay < 16:
-        raise ValueError(f"seq_len={seq_len} too small for passkey prompt (need >= {needle_len + tail_len + 16})")
-
-    max_hay_start = len(haystack_tokens) - avail_hay - 1
-    if max_hay_start <= 0:
-        raise ValueError("Haystack token stream too short for requested seq_len")
 
     seqs = np.zeros((batch_size, seq_len + 1), dtype=np.int64)
     ans_mask = np.zeros((batch_size, seq_len), dtype=np.bool_)
     depths: list[float] = []
 
     for b in range(batch_size):
+        prefix_toks, mid_toks, query_toks = encoded_pool[int(rng.integers(0, len(encoded_pool)))]
+        needle_len = len(prefix_toks) + n_digits + len(mid_toks)
+        tail_len = len(query_toks) + n_digits
+        avail_hay = (seq_len + 1) - needle_len - tail_len
+        if avail_hay < 16:
+            raise ValueError(f"seq_len={seq_len} too small for passkey prompt (need >= {needle_len + tail_len + 16})")
+        max_hay_start = len(haystack_tokens) - avail_hay - 1
+        if max_hay_start <= 0:
+            raise ValueError("Haystack token stream too short for requested seq_len")
+
         digits = rng.integers(0, 10, size=n_digits).tolist()
         code_toks = [space_digit_ids[d] for d in digits]
         needle = prefix_toks + code_toks + mid_toks
@@ -166,7 +184,6 @@ def generate_passkey_batch(
         )
         assert len(full) == seq_len + 1
         seqs[b] = full
-        # Targets are shifted by 1: target positions `[seq_len - n_digits .. seq_len - 1]` are the `n_digits` answer tokens
         ans_mask[b, seq_len - n_digits : seq_len] = True
 
     dev = torch.device(device)

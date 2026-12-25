@@ -31,6 +31,7 @@ LOCAL_PUBLIC_ARCHS = (
     "gdn_exact",
     "gdn_hybrid",
     "tri_memory",
+    "tri_memory_no_epi",
     "tri_memory_wy",
     "tri_memory_v2",
 )
@@ -133,11 +134,13 @@ def test_public_models_parameter_parity_and_finite_grads() -> None:
                 assert torch.isfinite(p.grad).all(), f"Non-finite grad in {arch}.{name}"
 
 
-def test_tri_memory_v2_capacity_dropout_causality_and_grads() -> None:
-    """Verify TriMemoryV2 maintains strict causality and finite gradients under active STE Top-K eviction."""
+def test_tri_memory_v2_capacity_dropout_causality_and_no_dead_params() -> None:
+    """Verify TriMemoryV2 maintains strict causality, finite grads, and ZERO dead parameters."""
     torch.manual_seed(11)
     T, t_cut = 64, 33
     x1 = torch.randint(1, 256, (2, T))
+    # Repeat a few tokens across chunks so s_kk > tau_ow activates overwrite threshold gradients cleanly
+    x1[:, 16:24] = x1[:, 0:8]
     x2 = x1.clone()
     x2[:, t_cut:] = (x2[:, t_cut:] + 19) % 255 + 1
     cfg = PublicModelConfig(
@@ -160,25 +163,28 @@ def test_tri_memory_v2_capacity_dropout_causality_and_grads() -> None:
     diff = float((y1[:, :t_cut] - y2[:, :t_cut]).detach().abs().max())
     assert diff < 1e-5, f"V2 train-mode STE Top-K causality failure: diff={diff}"
 
-    # Verify gradients reach BOTH write_proj and System-2 decay/beta gates cleanly
+    # Verify EVERY parameter in TriMemoryV2Layer receives finite non-None gradient (zero dead parameters!)
     loss = y1.square().mean()
     loss.backward()
     tri = m.blocks[1].mixer
-    assert tri.write_proj.weight.grad is not None and float(tri.write_proj.weight.grad.abs().sum()) > 0.0
-    assert tri.decay_proj.weight.grad is not None and float(tri.decay_proj.weight.grad.abs().sum()) > 0.0
-    assert tri.beta_proj.weight.grad is not None and float(tri.beta_proj.weight.grad.abs().sum()) > 0.0
-    for name, p in m.named_parameters():
-        if p.grad is not None:
-            assert torch.isfinite(p.grad).all(), f"Non-finite grad in tri_memory_v2.{name}"
+    for name, p in tri.named_parameters():
+        assert p.grad is not None, f"Dead parameter in TriMemoryV2Layer: {name}"
+        assert torch.isfinite(p.grad).all(), f"Non-finite grad in TriMemoryV2Layer.{name}"
+    assert float(tri.write_proj.weight.grad.abs().sum()) > 0.0
+    assert float(tri.decay_proj.weight.grad.abs().sum()) > 0.0
+    assert float(tri.beta_proj.weight.grad.abs().sum()) > 0.0
 
 
 def test_tri_memory_v2_eviction_consolidation_recovers_alive_and_blocks_stale() -> None:
-    """Verify streaming eviction consolidation refreshes alive evicted slots into M while blocking overwritten stale slots."""
+    """Verify optional streaming eviction consolidation refreshes alive evicted slots into M while blocking stale slots."""
     from ruleshift.public_bench.models import TriMemoryV2Layer
     from ruleshift.stream.models import TriMemoryState
 
     torch.manual_seed(0)
-    layer = TriMemoryV2Layer(d_model=16, n_heads=1, chunk_size=1, epi_bank_size=2, epi_write_thresh=0.05)
+    layer = TriMemoryV2Layer(
+        d_model=16, n_heads=1, chunk_size=1, epi_bank_size=2, epi_write_thresh=0.05,
+        evict_consolidate=True, evict_cons_eta=1.0,
+    )
     layer.eval()
     d = 16
     k0 = F.normalize(torch.eye(1, d), p=2, dim=-1)               # [1, d] unit e_0
@@ -193,7 +199,6 @@ def test_tri_memory_v2_eviction_consolidation_recovers_alive_and_blocks_stale() 
         layer.qkvg_proj.weight.zero_()
         # Incoming token projects k_new = e_2 (orthogonal to e_0, e_1 so zero overwrite hazard!)
         layer.qkvg_proj.weight[d + 2, 0] = 1.0  # k_new along e_2
-        layer.cons_logit.fill_(5.0)             # eta_cons ~ 0.993
 
         st_alive = TriMemoryState(
             M=torch.zeros(1, 1, d, d),
@@ -223,22 +228,23 @@ def test_tri_memory_v2_eviction_consolidation_recovers_alive_and_blocks_stale() 
 
 
 def test_passkey_batch_alignment() -> None:
-    """Verify Passkey Needle-in-a-Haystack generator aligns answer_mask identically to embedded passkey digits."""
-    # Simple deterministic ASCII char-level mock encoder (zero network required)
+    """Verify Passkey generator (single & multi-template splits) aligns answer_mask identically to embedded digits."""
     def mock_encode(s: str) -> list[int]:
         return [ord(ch) for ch in s]
 
     rng = np.random.default_rng(123)
     haystack = rng.integers(65, 91, size=2000, dtype=np.uint16)  # uppercase letters A-Z
-    pb = generate_passkey_batch(haystack, mock_encode, batch_size=4, seq_len=256, rng=rng, n_digits=5)
-    assert pb.inputs.shape == (4, 256)
-    assert pb.targets.shape == (4, 256)
-    assert int(pb.answer_mask.sum()) == 4 * 5
-    for bi in range(4):
-        ans_toks = pb.targets[bi][pb.answer_mask[bi]].tolist()
-        # Every answer token must be an ASCII digit ('0'..'9' -> 48..57) and also appear earlier inside the input needle!
-        assert all(48 <= t <= 57 for t in ans_toks)
-        inp_list = pb.inputs[bi].tolist()
-        # Check exact 5-token answer subsequence exists earlier in inputs
-        found = any(inp_list[i : i + 5] == ans_toks for i in range(len(inp_list) - 10))
-        assert found, "Passkey answer digits must appear earlier in the haystack context"
+    for mt, split in [(False, "all"), (True, "train"), (True, "heldout")]:
+        pb = generate_passkey_batch(
+            haystack, mock_encode, batch_size=4, seq_len=256, rng=rng, n_digits=5,
+            multi_template=mt, template_split=split,
+        )
+        assert pb.inputs.shape == (4, 256)
+        assert pb.targets.shape == (4, 256)
+        assert int(pb.answer_mask.sum()) == 4 * 5
+        for bi in range(4):
+            ans_toks = pb.targets[bi][pb.answer_mask[bi]].tolist()
+            assert all(48 <= t <= 57 for t in ans_toks)
+            inp_list = pb.inputs[bi].tolist()
+            found = any(inp_list[i : i + 5] == ans_toks for i in range(len(inp_list) - 10))
+            assert found, f"Passkey answer digits missing for multi_template={mt}, split={split}"

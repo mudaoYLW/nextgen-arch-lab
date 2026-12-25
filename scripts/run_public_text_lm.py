@@ -87,6 +87,9 @@ def evaluate_passkey(
     device: torch.device,
     use_bf16: bool,
     seed: int,
+    multi_template: bool = False,
+    template_split: str = "all",
+    prefix: str = "passkey",
 ) -> dict[str, float]:
     model.eval()
     amp_dtype = _select_amp_dtype(device, use_bf16)
@@ -101,7 +104,14 @@ def evaluate_passkey(
         n_seq = 0
         for _ in range(eval_batches):
             pb = generate_passkey_batch(
-                val_tokens, encode_fn, batch_size=bs, seq_len=L, rng=rng, device=device
+                val_tokens,
+                encode_fn,
+                batch_size=bs,
+                seq_len=L,
+                rng=rng,
+                multi_template=multi_template,
+                template_split=template_split,
+                device=device,
             )
             n_tail = int(pb.answer_mask[0].sum().item())
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
@@ -115,8 +125,8 @@ def evaluate_passkey(
                 if bool(c.all()):
                     exact_hits += 1
                 n_seq += 1
-        out[f"passkey_{L}_exact"] = exact_hits / max(1, n_seq)
-        out[f"passkey_{L}_digit"] = tok_corr / max(1, tok_tot)
+        out[f"{prefix}_{L}_exact"] = exact_hits / max(1, n_seq)
+        out[f"{prefix}_{L}_digit"] = tok_corr / max(1, tok_tot)
     model.train()
     return out
 
@@ -145,6 +155,7 @@ def train_and_eval_text_lm_arm(
     device: torch.device,
     use_bf16: bool,
     use_compile: bool,
+    multi_template_passkey: bool = False,
 ) -> dict:
     torch.manual_seed(seed)
     np.random.seed(seed)
@@ -238,9 +249,10 @@ def train_and_eval_text_lm_arm(
                 model.blocks[i] = model.blocks[i]._orig_mod
 
     metrics: dict[str, float] = {}
+    # Strictly evaluate BOTH seq_len and 2*seq_len via O(1) streaming so bounded epi_bank_size M is enforced everywhere!
     metrics[f"val_ppl_{seq_len}"] = evaluate_val_ppl(
         model, val_tokens, seq_len=seq_len, eval_batches=eval_batches, batch_size=min(16, batch_size),
-        device=device, use_bf16=use_bf16, streaming=False,
+        device=device, use_bf16=use_bf16, streaming=True,
     )
     metrics[f"val_ppl_{seq_len*2}_stream"] = evaluate_val_ppl(
         model, val_tokens, seq_len=seq_len * 2, eval_batches=max(4, eval_batches // 2),
@@ -260,7 +272,14 @@ def train_and_eval_text_lm_arm(
             for pg in opt.param_groups:
                 pg["lr"] = sft_lr * (0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * prog)))
             pb = generate_passkey_batch(
-                train_tokens, encode_fn, batch_size=batch_size, seq_len=seq_len, rng=rng, device=device
+                train_tokens,
+                encode_fn,
+                batch_size=batch_size,
+                seq_len=seq_len,
+                rng=rng,
+                multi_template=multi_template_passkey,
+                template_split=("train" if multi_template_passkey else "all"),
+                device=device,
             )
             opt.zero_grad(set_to_none=True)
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
@@ -289,8 +308,20 @@ def train_and_eval_text_lm_arm(
         pk_metrics = evaluate_passkey(
             model, val_tokens, encode_fn, lengths=passkey_lengths, eval_batches=4,
             batch_size=min(16, batch_size), device=device, use_bf16=use_bf16, seed=70_000 + seed,
+            multi_template=multi_template_passkey,
+            template_split=("train" if multi_template_passkey else "all"),
+            prefix="passkey",
         )
         metrics.update(pk_metrics)
+        if multi_template_passkey:
+            ho_metrics = evaluate_passkey(
+                model, val_tokens, encode_fn, lengths=passkey_lengths, eval_batches=4,
+                batch_size=min(16, batch_size), device=device, use_bf16=use_bf16, seed=75_000 + seed,
+                multi_template=True,
+                template_split="heldout",
+                prefix="passkey_unseen",
+            )
+            metrics.update(ho_metrics)
 
     # Profile inference memory & throughput once (seed 0)
     profile = {}
@@ -362,6 +393,7 @@ def main() -> None:
     ap.add_argument("--seq-len", type=int, default=512)
     ap.add_argument("--steps", type=int, default=1500)
     ap.add_argument("--passkey-sft-steps", type=int, default=300)
+    ap.add_argument("--multi-template-passkey", action="store_true", help="Train on 4 passkey phrasings and also test 2 unseen phrasings.")
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--lr", type=float, default=6e-4)
     ap.add_argument("--seeds", default="42,123,777")
@@ -433,6 +465,7 @@ def main() -> None:
                     device=device,
                     use_bf16=(not args.no_bf16),
                     use_compile=(not args.no_compile),
+                    multi_template_passkey=args.multi_template_passkey,
                 )
             )
             payload = {

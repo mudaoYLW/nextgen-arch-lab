@@ -44,6 +44,7 @@ PUBLIC_ARCHS: tuple[str, ...] = (
     "gdn_fla_hybrid",
     "gdn_hybrid",
     "tri_memory",
+    "tri_memory_no_epi",
     "tri_memory_wy",
     "tri_memory_v2",
 )
@@ -72,10 +73,10 @@ class PublicModelConfig:
     rope_theta: float = 10000.0
     short_conv_k: int = 4
     tie_embeddings: bool = True
-    # TriMemory-V2 capacity-scheduled co-training & eviction consolidation defaults
+    # TriMemory-V2 capacity-scheduled co-training defaults (evict_consolidate is an optional non-parametric ablation)
     v2_p_zero: float = 0.25
     v2_p_tight: float = 0.35
-    v2_evict_consolidate: bool = True
+    v2_evict_consolidate: bool = False
 
     @property
     def head_dim(self) -> int:
@@ -466,7 +467,15 @@ class TriMemoryWYLayer(nn.Module):
 # ---------------------------------------------------------------------------
 
 class TriMemoryV2Layer(nn.Module):
-    """Overflow-Consolidated Tri-Memory Layer eliminating the `M < N_active` eviction cliff."""
+    """Capacity-Scheduled Tri-Memory Layer (V2) eliminating the `M < N_active` eviction cliff.
+
+    All parameters receive direct gradients during training (zero dead parameters):
+      1. Full-hypersphere sharp linear Q/K/V projections (no ShortConv1d / SiLU orthant collapse).
+      2. System 2: Exact per-token write-gated WY Gated DeltaNet (`log_a = w * logsigmoid`, `beta = 2 * w * sigmoid`).
+      3. System 3: Learnable per-head overwrite threshold `tau_ow in (0.35, 0.90)` + capacity-scheduled
+         differentiable STE Top-K eviction & System-2 drop-path during training + Flash-style Triton RBF attention.
+      4. Optional non-parametric streaming eviction refresh (`evict_consolidate=False` by default, ablated via `@cons`).
+    """
 
     def __init__(
         self,
@@ -478,7 +487,8 @@ class TriMemoryV2Layer(nn.Module):
         epi_write_thresh: float = 0.05,
         p_zero: float = 0.25,
         p_tight: float = 0.35,
-        evict_consolidate: bool = True,
+        evict_consolidate: bool = False,
+        evict_cons_eta: float = 0.5,
     ) -> None:
         super().__init__()
         self.d_model = d_model
@@ -490,6 +500,7 @@ class TriMemoryV2Layer(nn.Module):
         self.p_zero = float(p_zero)
         self.p_tight = float(p_tight)
         self.evict_consolidate = bool(evict_consolidate)
+        self.evict_cons_eta = float(evict_cons_eta)
 
         # Clean full-hypersphere linear projections (identical footprint to TriMemoryFastLayer)
         self.qkvg_proj = nn.Linear(d_model, 4 * d_model, bias=False)
@@ -502,18 +513,19 @@ class TriMemoryV2Layer(nn.Module):
 
         self.epi_beta_raw = nn.Parameter(torch.full((1, n_heads, 1, 1), 3.0))
         self.epi_ow_logit = nn.Parameter(torch.linspace(-2.0, 2.5, n_heads).view(1, n_heads, 1, 1))
+        # Learnable per-head cosine overwrite threshold tau_ow = 0.35 + 0.55 * sigmoid(...) (init ~ 0.72)
+        self.epi_ow_thresh_logit = nn.Parameter(torch.full((1, n_heads, 1, 1), 0.7205))
         self.epi_ridge_raw = nn.Parameter(torch.full((1, n_heads, 1, 1), -0.5))
-        # Per-head eviction consolidation rate (sigmoid(0.5) ~ 0.62)
-        self.cons_logit = nn.Parameter(torch.full((1, n_heads), 0.5))
 
         self.o_proj = nn.Linear(d_model, d_model, bias=False)
         nn.init.normal_(self.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(max(1, n_heads)))
 
-    def _epi_hyperparams(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def _epi_hyperparams(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         beta = F.softplus(self.epi_beta_raw) + 1.0
         eta_ow = torch.sigmoid(self.epi_ow_logit)
+        tau_ow = 0.35 + 0.55 * torch.sigmoid(self.epi_ow_thresh_logit)  # in (0.35, 0.90), init 0.72
         ridge = F.softplus(self.epi_ridge_raw) + 0.01
-        return beta, eta_ow, ridge
+        return beta, eta_ow, tau_ow, ridge
 
     def init_state(self, batch_size: int, device: torch.device, dtype: torch.dtype = torch.float32) -> TriMemoryState:
         H, d, M_epi = self.n_heads, self.head_dim, self.epi_bank_size
@@ -569,6 +581,8 @@ class TriMemoryV2Layer(nn.Module):
         return ste_keep * (w_alive > 0.0).to(w_alive.dtype)
 
     def forward(self, u: torch.Tensor) -> torch.Tensor:
+        from ruleshift.public_bench.triton_ops import fused_episodic_rbf_attn
+
         B, T_orig, D = u.shape
         H, d = self.n_heads, self.head_dim
         C = self.chunk_size
@@ -598,12 +612,13 @@ class TriMemoryV2Layer(nn.Module):
         )
 
         # ---- System 3: Capacity-Aware Bounded Content-Overwrite Episodic Attention ----
-        epi_beta, eta_ow, epi_ridge = self._epi_hyperparams()
+        epi_beta, eta_ow, tau_ow, epi_ridge = self._epi_hyperparams()
         chunk_id = torch.arange(T, device=u.device) // C
         strictly_later = chunk_id[:, None] > chunk_id[None, :]  # [T, T]
 
         s_kk = torch.matmul(k_f, k_f.transpose(-1, -2))
-        ow_tok = F.relu((s_kk - 0.72) * (3.0 / 0.28)) * (eta_ow * w[:, :, :, None]) * strictly_later
+        ow_scale = 3.0 / (1.0 - tau_ow).clamp_min(0.05)
+        ow_tok = F.relu((s_kk - tau_ow) * ow_scale) * (eta_ow * w[:, :, :, None]) * strictly_later
         haz_chunk = ow_tok.view(B, H, N_c, C, T).sum(dim=3)  # [B, H, N_c, T]
         cum_haz = torch.cumsum(haz_chunk, dim=2)
         cum_haz_before = torch.cat(
@@ -634,11 +649,8 @@ class TriMemoryV2Layer(nn.Module):
             cap_mask = self._apply_ste_topk_capacity(w_alive, k_bh)
             w_alive = w_alive * cap_mask
 
-        sim = torch.matmul(q_f, k_f.transpose(-1, -2)).view(B, H, N_c, C, T)
-        kern = torch.exp((epi_beta.unsqueeze(-1) * (sim - 1.0)).clamp(min=-30.0, max=0.0))
-        att_w = (kern * w_alive[:, :, :, None, :]).view(B, H, T, T)
-        w_sum = att_w.sum(dim=-1, keepdim=True)
-        y_epi = torch.matmul(att_w, v_f) / (w_sum + 1e-6)
+        # Flash-style fused Triton RBF attention on CUDA (exact eager fallback on CPU)
+        y_epi, w_sum = fused_episodic_rbf_attn(q_f, k_f, v_f, w_alive, epi_beta, C)
         alpha = w_sum / (epi_ridge + w_sum)
         if epi_keep_head is not None:
             alpha = alpha * epi_keep_head[:, :, None, None]
@@ -648,7 +660,7 @@ class TriMemoryV2Layer(nn.Module):
 
     @torch.no_grad()
     def forward_streaming_chunk(self, u_chunk: torch.Tensor, state: TriMemoryState) -> tuple[torch.Tensor, TriMemoryState]:
-        """O(1)-memory infinite-stream chunk step with Eviction-to-Delta Consolidation (`System 3 -> System 2`)."""
+        """O(1)-memory infinite-stream chunk step (exact parity with `forward`; optional non-parametric eviction refresh)."""
         B, C_act, D = u_chunk.shape
         H, d = self.n_heads, self.head_dim
         q_f, k_f, v_f, g_f, w, log_a, beta = self._project(u_chunk)
@@ -664,7 +676,7 @@ class TriMemoryV2Layer(nn.Module):
         )
 
         # System 3: Bounded Content-Overwrite Episodic Read & Update
-        epi_beta, eta_ow, epi_ridge = self._epi_hyperparams()
+        epi_beta, eta_ow, tau_ow, epi_ridge = self._epi_hyperparams()
         sim = torch.matmul(q_f, state.bank_k.transpose(-1, -2))
         kern = torch.exp((epi_beta * (sim - 1.0)).clamp(min=-30.0, max=0.0))
         att_w = kern * state.bank_w[:, :, None, :]
@@ -672,7 +684,8 @@ class TriMemoryV2Layer(nn.Module):
         y_epi = torch.matmul(att_w, state.bank_v) / (w_sum + 1e-6)
         alpha = w_sum / (epi_ridge + w_sum)
 
-        s_ow = F.relu((torch.matmul(k_f, state.bank_k.transpose(-1, -2)) - 0.72) * (3.0 / 0.28))
+        ow_scale = 3.0 / (1.0 - tau_ow).clamp_min(0.05)
+        s_ow = F.relu((torch.matmul(k_f, state.bank_k.transpose(-1, -2)) - tau_ow) * ow_scale)
         haz_sum = (eta_ow * w[:, :, :, None] * s_ow).sum(dim=2)
         new_bank_w = state.bank_w * torch.exp(-haz_sum.clamp(max=20.0))
         new_bank_k = state.bank_k.clone()
@@ -692,16 +705,15 @@ class TriMemoryV2Layer(nn.Module):
             cur_v = torch.gather(new_bank_v, 2, slot_idx.unsqueeze(-1).expand(-1, -1, -1, d))
             cur_w = torch.gather(new_bank_w, 2, slot_idx)
 
-            # Eviction-to-Delta Consolidation: refresh living evicted slots into System 2 M_t (never overwritten stale ones!)
-            if self.evict_consolidate:
+            # Optional non-parametric Eviction-to-Delta refresh (off by default; ablated explicitly via @cons)
+            if self.evict_consolidate and self.evict_cons_eta > 0.0:
                 ev_w = torch.where(replace & (cur_w > 1e-3), cur_w, torch.zeros_like(cur_w))
                 if bool((ev_w > 0.0).any()):
                     v_hat_ev = torch.matmul(cur_k, new_M.transpose(-1, -2))
                     err_ev = ev_w.unsqueeze(-1) * (cur_v - v_hat_ev)
                     gram_ev = torch.matmul(cur_k, cur_k.transpose(-1, -2)).abs()
                     rho_ev = (ev_w.unsqueeze(-2) * gram_ev).sum(dim=-1).amax(dim=-1).clamp_min(1.0)
-                    eta_cons = torch.sigmoid(self.cons_logit).view(1, H)
-                    scale_ev = eta_cons / rho_ev
+                    scale_ev = self.evict_cons_eta / rho_ev
                     new_M = new_M + scale_ev[..., None, None] * torch.matmul(err_ev.transpose(-1, -2), cur_k)
 
             rep_d = replace.unsqueeze(-1)
@@ -778,6 +790,15 @@ class PublicBlock(nn.Module):
                 epi_bank_size=cfg.epi_bank_size,
                 epi_write_thresh=cfg.epi_write_thresh,
             )
+        elif mixer_type == "tri_a10_no_epi":
+            self.mixer = TriMemoryFastLayer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                epi_bank_size=cfg.epi_bank_size,
+                epi_write_thresh=cfg.epi_write_thresh,
+                enable_episodic=False,
+            )
         elif mixer_type == "tri_wy":
             self.mixer = TriMemoryWYLayer(
                 cfg.d_model,
@@ -807,7 +828,7 @@ class PublicBlock(nn.Module):
     def init_state(self, batch_size: int, device: torch.device, dtype: torch.dtype) -> Any:
         if self.mixer_type in ("full_rope", "full_nope", "swa"):
             return None
-        if self.mixer_type == "tri_a10":
+        if self.mixer_type in ("tri_a10", "tri_a10_no_epi"):
             return self.mixer.init_state(batch_size, device)
         if self.mixer_type in ("gdn_exact", "tri_wy", "tri_v2"):
             return self.mixer.init_state(batch_size, device, dtype)
@@ -828,7 +849,7 @@ class PublicBlock(nn.Module):
         u = self.norm1(x_chunk)
         if self.mixer_type in ("full_rope", "full_nope", "swa"):
             m_out, new_state = self.mixer(u, kv_cache=state, use_cache=True)
-        elif self.mixer_type in ("gdn_exact", "tri_a10", "tri_wy", "tri_v2"):
+        elif self.mixer_type in ("gdn_exact", "tri_a10", "tri_a10_no_epi", "tri_wy", "tri_v2"):
             m_out, new_state = self.mixer.forward_streaming_chunk(u, state)
         elif self.mixer_type == "gdn_fla":
             m_out = self.mixer(u, past_key_values=state, use_cache=True)
@@ -857,6 +878,8 @@ def _layer_schedule(arch: str, n_layers: int) -> list[str]:
         return ["swa" if (i % 2 == 0) else "gdn_exact" for i in range(n_layers)]
     if arch == "tri_memory":
         return ["swa" if (i % 2 == 0) else "tri_a10" for i in range(n_layers)]
+    if arch == "tri_memory_no_epi":
+        return ["swa" if (i % 2 == 0) else "tri_a10_no_epi" for i in range(n_layers)]
     if arch == "tri_memory_wy":
         return ["swa" if (i % 2 == 0) else "tri_wy" for i in range(n_layers)]
     if arch == "tri_memory_v2":
@@ -889,22 +912,24 @@ class PublicSequenceLM(nn.Module):
         if cfg.tie_embeddings:
             self.lm_head.weight = self.tok_emb.weight
 
-        # Standard GPT-2/LLaMA init (identical across all custom architectures; preserve official fla init)
+        # Standard GPT-2/LLaMA init applied UNIFORMLY across ALL architectures (including gdn_fla Linear projections,
+        # matching fla's own GatedDeltaNetPreTrainedModel._init_weights while preserving A_log / dt_bias / ShortConv).
         nn.init.normal_(self.tok_emb.weight, mean=0.0, std=0.02)
         if not cfg.tie_embeddings:
             nn.init.normal_(self.lm_head.weight, mean=0.0, std=0.02)
         res_scale = 1.0 / math.sqrt(2.0 * float(cfg.n_layers))
         for blk in self.blocks:
-            # Initialize all Linear layers in FFN and custom mixers to N(0, 0.02), preserving gate biases & fla defaults
             for m in blk.ffn.modules():
                 if isinstance(m, nn.Linear):
                     nn.init.normal_(m.weight, mean=0.0, std=0.02)
-            if blk.mixer_type != "gdn_fla":
-                for m in blk.mixer.modules():
-                    if isinstance(m, nn.Linear):
-                        nn.init.normal_(m.weight, mean=0.0, std=0.02)
-                if hasattr(blk.mixer, "o_proj"):
-                    nn.init.normal_(blk.mixer.o_proj.weight, mean=0.0, std=0.02 * res_scale)
+            for m in blk.mixer.modules():
+                if isinstance(m, nn.Linear):
+                    nn.init.normal_(m.weight, mean=0.0, std=0.02)
+            o_proj = getattr(blk.mixer, "o_proj", None)
+            if o_proj is None and hasattr(blk.mixer, "gdn"):
+                o_proj = getattr(blk.mixer.gdn, "o_proj", None)
+            if o_proj is not None:
+                nn.init.normal_(o_proj.weight, mean=0.0, std=0.02 * res_scale)
             nn.init.normal_(blk.ffn.w_down.weight, mean=0.0, std=0.02 * res_scale)
 
     def num_parameters(self, *, exclude_embeddings: bool = False) -> int:

@@ -16,10 +16,14 @@ _SIBLING_PYCLI = pathlib.Path(__file__).resolve().parents[3] / "spire-mentor" / 
 if _SIBLING_PYCLI.is_dir() and str(_SIBLING_PYCLI) not in sys.path:
     sys.path.insert(0, str(_SIBLING_PYCLI))
 
-_HAS_STS2_PPO = (
-    importlib.util.find_spec("ppo.e2e") is not None
-    and importlib.util.find_spec("sts2_rs") is not None
-)
+def _has_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ModuleNotFoundError, ValueError):
+        return False
+
+
+_HAS_STS2_PPO = _has_module("ppo.e2e") and _has_module("sts2_rs")
 
 
 def pytest_ignore_collect(collection_path: pathlib.Path, config) -> bool:  # type: ignore[no-untyped-def]

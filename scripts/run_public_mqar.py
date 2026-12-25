@@ -130,10 +130,13 @@ def train_and_eval_mqar_arm(
     use_bf16: bool,
     use_compile: bool,
 ) -> dict:
-    # Support optional "@M=32" and "@nocons" suffixes on arch name for capacity & consolidation ablations
+    # Support optional "@M=32" and "@cons" suffixes on arch name for capacity & optional consolidation ablations
     arch = arch_spec
     eff_epi = int(epi_bank_size)
-    v2_evict_cons = True
+    v2_evict_cons = False
+    if "@cons" in arch:
+        arch = arch.replace("@cons", "")
+        v2_evict_cons = True
     if "@nocons" in arch:
         arch = arch.replace("@nocons", "")
         v2_evict_cons = False
