@@ -811,13 +811,26 @@ class StreamLanguageModel(nn.Module):
         self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
         self.lm_head.weight = self.tok_emb.weight
 
-        # Standard fair init (default std=0.02 -> logit_scale=1.0, avoiding tied self-repetition logit spike)
+        # Standard GPT-2/LLaMA init when emb_init_std < 0.1: apply N(0, 0.02) to ALL Linear weights
+        # (preserving explicit memory gate biases) so Layer-0 residual deltas match RMS(tok_emb) ~ 0.02
+        # without the +sqrt(d) tied-embedding self-repetition logit spike!
         nn.init.normal_(self.tok_emb.weight, mean=0.0, std=float(cfg.emb_init_std))
-        self.logit_scale = 1.0 if cfg.emb_init_std < 0.1 else (1.0 / math.sqrt(float(cfg.d_model)))
         res_scale = 1.0 / math.sqrt(2.0 * float(n_layers))
-        for blk in self.blocks:
-            blk.attn.o_proj.weight.data.mul_(res_scale)
-            blk.ffn.w_down.weight.data.mul_(res_scale)
+        if cfg.emb_init_std < 0.1:
+            self.logit_scale = 1.0
+            for m in self.blocks.modules():
+                if isinstance(m, nn.Linear):
+                    nn.init.normal_(m.weight, mean=0.0, std=0.02)
+            for blk in self.blocks:
+                nn.init.normal_(blk.attn.o_proj.weight, mean=0.0, std=0.02 * res_scale)
+                nn.init.normal_(blk.ffn.w_down.weight, mean=0.0, std=0.02 * res_scale)
+                if blk.has_fast and hasattr(blk.fast_mem, "o_proj"):
+                    nn.init.normal_(blk.fast_mem.o_proj.weight, mean=0.0, std=0.02 * res_scale)
+        else:
+            self.logit_scale = 1.0 / math.sqrt(float(cfg.d_model))
+            for blk in self.blocks:
+                blk.attn.o_proj.weight.data.mul_(res_scale)
+                blk.ffn.w_down.weight.data.mul_(res_scale)
 
     def num_parameters(self) -> int:
         return sum(p.numel() for p in self.parameters() if p.requires_grad)

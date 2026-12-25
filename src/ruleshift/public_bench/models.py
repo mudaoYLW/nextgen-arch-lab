@@ -600,14 +600,22 @@ class PublicSequenceLM(nn.Module):
         if cfg.tie_embeddings:
             self.lm_head.weight = self.tok_emb.weight
 
-        # Standard Transformer init (identical across ALL architectures)
+        # Standard GPT-2/LLaMA init (identical across all custom architectures; preserve official fla init)
         nn.init.normal_(self.tok_emb.weight, mean=0.0, std=0.02)
         if not cfg.tie_embeddings:
             nn.init.normal_(self.lm_head.weight, mean=0.0, std=0.02)
         res_scale = 1.0 / math.sqrt(2.0 * float(cfg.n_layers))
         for blk in self.blocks:
-            if hasattr(blk.mixer, "o_proj"):
-                nn.init.normal_(blk.mixer.o_proj.weight, mean=0.0, std=0.02 * res_scale)
+            # Initialize all Linear layers in FFN and custom mixers to N(0, 0.02), preserving gate biases & fla defaults
+            for m in blk.ffn.modules():
+                if isinstance(m, nn.Linear):
+                    nn.init.normal_(m.weight, mean=0.0, std=0.02)
+            if blk.mixer_type != "gdn_fla":
+                for m in blk.mixer.modules():
+                    if isinstance(m, nn.Linear):
+                        nn.init.normal_(m.weight, mean=0.0, std=0.02)
+                if hasattr(blk.mixer, "o_proj"):
+                    nn.init.normal_(blk.mixer.o_proj.weight, mean=0.0, std=0.02 * res_scale)
             nn.init.normal_(blk.ffn.w_down.weight, mean=0.0, std=0.02 * res_scale)
 
     def num_parameters(self, *, exclude_embeddings: bool = False) -> int:
