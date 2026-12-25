@@ -191,7 +191,12 @@ def profile_streaming_memory_and_speed(
 ) -> dict[str, dict[str, float]]:
     """Measure peak inference VRAM (MiB) and streaming throughput (tok/s) across context lengths."""
     model.eval()
-    amp_dtype = torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
+    if use_bf16 and device.type == "cuda":
+        major, _ = torch.cuda.get_device_capability(device)
+        amp_dtype = torch.bfloat16 if major >= 8 else torch.float16
+    else:
+        amp_dtype = torch.float32
+    amp_on = amp_dtype != torch.float32
     out: dict[str, dict[str, float]] = {}
     for L in lengths:
         x = torch.randint(1, min(vocab_size, 4096), (batch_size, L), device=device)
@@ -200,14 +205,13 @@ def profile_streaming_memory_and_speed(
                 torch.cuda.empty_cache()
                 torch.cuda.reset_peak_memory_stats(device)
                 base_mem = torch.cuda.memory_allocated(device)
-                # Warmup
-                with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+                with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=amp_on):
                     _ = model.forward_streaming(x[:, : min(L, 128)])
                 torch.cuda.synchronize()
                 torch.cuda.reset_peak_memory_stats(device)
                 base_mem = torch.cuda.memory_allocated(device)
             t0 = time.perf_counter()
-            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
                 _ = model.forward_streaming(x)
             if device.type == "cuda":
                 torch.cuda.synchronize()

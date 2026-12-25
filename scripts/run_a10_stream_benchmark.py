@@ -42,6 +42,13 @@ def _masked_ce_and_acc(logits: torch.Tensor, targets: torch.Tensor, mask: torch.
     return loss, acc
 
 
+def _select_amp_dtype(device: torch.device, use_amp: bool) -> torch.dtype:
+    if not use_amp or device.type != "cuda":
+        return torch.float32
+    major, _ = torch.cuda.get_device_capability(device)
+    return torch.bfloat16 if major >= 8 else torch.float16
+
+
 @torch.no_grad()
 def evaluate_stream_model(
     model: StreamLanguageModel,
@@ -55,16 +62,16 @@ def evaluate_stream_model(
 ) -> dict:
     """Run all 5 strictly held-out RuleShift-Stream exams + 4x/8x length-extrapolation streaming exams."""
     model.eval()
-    amp_dtype = torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
+    amp_dtype = _select_amp_dtype(device, use_bf16)
+    amp_on = amp_dtype != torch.float32
     metrics: dict[str, float] = {}
 
-    # 1. Standard T=512 held-out exams (S1..S5) via fast parallel forward (or streaming—exact match!)
     for ti, task in enumerate(("S1", "S2", "S3", "S4", "S5")):
         rng = np.random.default_rng(seed + ti * 1000)
         tot_acc, tot_a, tot_b, n_tot, n_a, n_b = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
         for _ in range(eval_batches):
             b = sample_stream_batch(eval_bs, seq_len=512, task=task, split="eval", rng=rng, device=device)
-            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
                 logits = model(b.tokens[:, :-1])
             preds = logits.argmax(dim=-1)
             tgt = b.tokens[:, 1:]
@@ -94,7 +101,6 @@ def evaluate_stream_model(
             metrics["S4_exc_1s"] = acc_b
             metrics["S4_harm"] = (2.0 * acc_a * acc_b / (acc_a + acc_b)) if (acc_a + acc_b) > 1e-6 else 0.0
 
-    # 2. Long-Horizon Streaming Length Extrapolation (S3 at T=2048 [4x] and T=4096 [8x]!)
     for ext_len in extrap_lengths:
         rng = np.random.default_rng(seed + 50_000 + ext_len)
         ext_bs = max(4, min(16, eval_bs // 2))
@@ -103,7 +109,7 @@ def evaluate_stream_model(
         t0 = time.perf_counter()
         for _ in range(ext_batches):
             b = sample_stream_batch(ext_bs, seq_len=ext_len, task="S3", split="eval", rng=rng, device=device)
-            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
                 logits = model.forward_streaming(b.tokens[:, :-1])
             preds = logits.argmax(dim=-1)
             tgt = b.tokens[:, 1:]
@@ -121,7 +127,6 @@ def evaluate_stream_model(
         metrics[f"S3_{ext_len}_w0_ret"] = tot_b / max(1.0, n_b)
         metrics[f"S3_{ext_len}_tok_per_s"] = float(ext_batches * ext_bs * ext_len) / max(1e-6, dt_s)
 
-    # Composite headline score across all 5 orthogonal capabilities (including 4x extrapolation!)
     ext_key = f"S3_{extrap_lengths[0]}_w0_ret" if extrap_lengths else "S3_512_w0_ret"
     metrics["composite"] = float(
         np.mean(
@@ -192,7 +197,9 @@ def train_and_eval_one(
         betas=(0.9, 0.95),
     )
     warmup = max(50, steps // 15)
-    amp_dtype = torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
+    amp_dtype = _select_amp_dtype(device, use_bf16)
+    amp_on = amp_dtype != torch.float32
+    scaler = torch.amp.GradScaler("cuda", enabled=(amp_dtype == torch.float16))
     train_rng = np.random.default_rng(seed * 1000 + 7)
 
     from concurrent.futures import ThreadPoolExecutor
@@ -233,13 +240,20 @@ def train_and_eval_one(
                 w_eff = mask
 
             opt.zero_grad(set_to_none=True)
-            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
                 logits = train_model(inp)
                 ce = F.cross_entropy(logits.reshape(-1, VOCAB_SIZE), tgt.reshape(-1), reduction="none").view_as(tgt)
                 loss = (ce * w_eff).sum() / w_eff.sum().clamp_min(1.0)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            if scaler.is_enabled():
+                scaler.scale(loss).backward()
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(opt)
+                scaler.update()
+            else:
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                opt.step()
 
             with torch.no_grad():
                 m_pos = mask > 0.0

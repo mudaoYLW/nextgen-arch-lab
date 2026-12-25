@@ -30,6 +30,13 @@ from ruleshift.public_bench.text_lm import (
 )
 
 
+def _select_amp_dtype(device: torch.device, use_amp: bool) -> torch.dtype:
+    if not use_amp or device.type != "cuda":
+        return torch.float32
+    major, _ = torch.cuda.get_device_capability(device)
+    return torch.bfloat16 if major >= 8 else torch.float16
+
+
 @torch.no_grad()
 def evaluate_val_ppl(
     model: torch.nn.Module,
@@ -43,8 +50,8 @@ def evaluate_val_ppl(
     streaming: bool,
 ) -> float:
     model.eval()
-    amp_dtype = torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
-    # Deterministic contiguous non-overlapping validation windows
+    amp_dtype = _select_amp_dtype(device, use_bf16)
+    amp_on = amp_dtype != torch.float32
     stride = batch_size * seq_len
     n_loss = 0.0
     n_tok = 0
@@ -58,7 +65,7 @@ def evaluate_val_ppl(
         ).astype(np.int64)
         t = torch.from_numpy(chunks).to(device)
         inp, tgt = t[:, :-1], t[:, 1:]
-        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
             logits = model.forward_streaming(inp) if streaming else model(inp)
             loss = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), tgt.reshape(-1), reduction="sum")
         n_loss += float(loss.item())
@@ -82,7 +89,8 @@ def evaluate_passkey(
     seed: int,
 ) -> dict[str, float]:
     model.eval()
-    amp_dtype = torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
+    amp_dtype = _select_amp_dtype(device, use_bf16)
+    amp_on = amp_dtype != torch.float32
     out: dict[str, float] = {}
     for L in lengths:
         rng = np.random.default_rng(seed + L)
@@ -95,7 +103,7 @@ def evaluate_passkey(
             pb = generate_passkey_batch(
                 val_tokens, encode_fn, batch_size=bs, seq_len=L, rng=rng, device=device
             )
-            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
                 logits = model.forward_streaming(pb.inputs)
             preds = logits.argmax(dim=-1)
             for b in range(bs):
@@ -158,9 +166,10 @@ def train_and_eval_text_lm_arm(
             model.blocks[i] = torch.compile(model.blocks[i])
 
     opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.1)
-    total_steps = steps + passkey_sft_steps
     warmup = max(50, steps // 15)
-    amp_dtype = torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
+    amp_dtype = _select_amp_dtype(device, use_bf16)
+    amp_on = amp_dtype != torch.float32
+    scaler = torch.amp.GradScaler("cuda", enabled=(amp_dtype == torch.float16))
     rng = np.random.default_rng(seed * 7919 + 3)
 
     t0 = time.perf_counter()
@@ -168,7 +177,6 @@ def train_and_eval_text_lm_arm(
     ema_loss = 0.0
     model.train()
 
-    # Phase A: Pure WikiText-103 Causal Language Modeling
     for step in range(1, steps + 1):
         if step <= warmup:
             mult = float(step) / float(warmup)
@@ -180,12 +188,19 @@ def train_and_eval_text_lm_arm(
 
         inp, tgt = sample_lm_batch(train_tokens, batch_size, seq_len, rng, device=device)
         opt.zero_grad(set_to_none=True)
-        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
             logits = train_model(inp)
             loss = F.cross_entropy(logits.reshape(-1, GPT2_VOCAB_PADDED), tgt.reshape(-1))
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        opt.step()
+        if scaler.is_enabled():
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(opt)
+            scaler.update()
+        else:
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
 
         lv = float(loss.item())
         ema_loss = lv if step == 1 else (0.95 * ema_loss + 0.05 * lv)
@@ -204,7 +219,6 @@ def train_and_eval_text_lm_arm(
         torch.cuda.synchronize()
     pretrain_s = time.perf_counter() - t0
 
-    # Unwrap compiled blocks for streaming validation PPL BEFORE passkey SFT (pure LM PPL!)
     if use_compile and device.type == "cuda" and arch != "gdn_fla":
         for i in range(len(model.blocks)):
             if hasattr(model.blocks[i], "_orig_mod"):
@@ -220,7 +234,6 @@ def train_and_eval_text_lm_arm(
         batch_size=max(2, min(8, batch_size // 2)), device=device, use_bf16=use_bf16, streaming=True,
     )
 
-    # Phase B: Identical lightweight Passkey Retrieval fine-tuning (50% LM + 50% Passkey at T=seq_len)
     if passkey_sft_steps > 0:
         if use_compile and device.type == "cuda" and arch != "gdn_fla":
             for i in range(len(model.blocks)):
@@ -237,17 +250,23 @@ def train_and_eval_text_lm_arm(
                 train_tokens, encode_fn, batch_size=batch_size, seq_len=seq_len, rng=rng, device=device
             )
             opt.zero_grad(set_to_none=True)
-            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
                 logits = train_model(pb.inputs)
                 ce_all = F.cross_entropy(
                     logits.reshape(-1, GPT2_VOCAB_PADDED), pb.targets.reshape(-1), reduction="none"
                 ).view_as(pb.targets)
-                # Identical combined loss: standard LM + 10x upweight on the 5 answer digits
                 w = torch.where(pb.answer_mask, torch.full_like(ce_all, 10.0), torch.full_like(ce_all, 0.1))
                 loss = (ce_all * w).sum() / w.sum().clamp_min(1.0)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            if scaler.is_enabled():
+                scaler.scale(loss).backward()
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(opt)
+                scaler.update()
+            else:
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                opt.step()
 
         if use_compile and device.type == "cuda" and arch != "gdn_fla":
             for i in range(len(model.blocks)):

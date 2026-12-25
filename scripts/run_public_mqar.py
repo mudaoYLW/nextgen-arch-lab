@@ -28,6 +28,13 @@ from ruleshift.public_bench.mqar import (
 )
 
 
+def _select_amp_dtype(device: torch.device, use_amp: bool) -> torch.dtype:
+    if not use_amp or device.type != "cuda":
+        return torch.float32
+    major, _ = torch.cuda.get_device_capability(device)
+    return torch.bfloat16 if major >= 8 else torch.float16
+
+
 def _eval_mqar(
     model: torch.nn.Module,
     *,
@@ -44,7 +51,8 @@ def _eval_mqar(
     seed: int,
 ) -> dict[str, float]:
     model.eval()
-    amp_dtype = torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
+    amp_dtype = _select_amp_dtype(device, use_bf16)
+    amp_on = amp_dtype != torch.float32
     rng = np.random.default_rng(seed)
     tot_corr = tot_n = 0.0
     ow_corr = ow_n = stale_hits = 0.0
@@ -72,7 +80,7 @@ def _eval_mqar(
                     rng=rng,
                     device=device,
                 )
-            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
                 logits = model.forward_streaming(b.inputs) if streaming else model(b.inputs)
             preds = logits.argmax(dim=-1)
             valid = b.labels != IGNORE_INDEX
@@ -152,7 +160,9 @@ def train_and_eval_mqar_arm(
 
     opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.05)
     warmup = max(50, steps // 10)
-    amp_dtype = torch.bfloat16 if (use_bf16 and device.type == "cuda") else torch.float32
+    amp_dtype = _select_amp_dtype(device, use_bf16)
+    amp_on = amp_dtype != torch.float32
+    scaler = torch.amp.GradScaler("cuda", enabled=(amp_dtype == torch.float16))
     rng = np.random.default_rng(seed * 1009 + 17)
 
     t0 = time.perf_counter()
@@ -192,12 +202,19 @@ def train_and_eval_mqar_arm(
             )
 
         opt.zero_grad(set_to_none=True)
-        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(amp_dtype == torch.bfloat16)):
+        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
             logits = train_model(b.inputs)
             loss = F.cross_entropy(logits.reshape(-1, vocab_size), b.labels.reshape(-1), ignore_index=IGNORE_INDEX)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        opt.step()
+        if scaler.is_enabled():
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(opt)
+            scaler.update()
+        else:
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
 
         with torch.no_grad():
             valid = b.labels != IGNORE_INDEX
