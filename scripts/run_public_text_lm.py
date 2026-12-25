@@ -317,6 +317,12 @@ def train_and_eval_text_lm_arm(
         f"PPL@{seq_len}={metrics[f'val_ppl_{seq_len}']:.2f} | PPL@{seq_len*2}={metrics[f'val_ppl_{seq_len*2}_stream']:.2f} | {pk_str}",
         flush=True,
     )
+    del model, train_model, opt
+    if device.type == "cuda":
+        import gc
+
+        gc.collect()
+        torch.cuda.empty_cache()
     return res
 
 
