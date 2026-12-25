@@ -250,7 +250,7 @@ def train_and_eval_text_lm_arm(
         if use_compile and device.type == "cuda" and arch != "gdn_fla":
             for i in range(len(model.blocks)):
                 model.blocks[i] = torch.compile(model.blocks[i])
-        sft_lr = lr * 0.25
+        sft_lr = lr * 0.5
         for pg in opt.param_groups:
             pg["lr"] = sft_lr
         model.train()
