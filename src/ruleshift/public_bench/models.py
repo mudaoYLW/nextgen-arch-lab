@@ -560,10 +560,9 @@ class TriMemoryV2Layer(nn.Module):
     ) -> torch.Tensor:
         """Exact hard Top-K mask per (batch, head, chunk) with symmetric STE gradient into `w_alive`."""
         B, H, N_c, T = w_alive.shape
-        k_max = int(k_bh.max().item())
-        if k_max >= T:
+        if int(k_bh.min().item()) >= T:
             return (w_alive > 0.0).to(w_alive.dtype)
-        k_scan = min(T, k_max + 1)
+        k_scan = min(T, int(k_bh.max().item()) + 1)
         top_vals, top_idx = torch.topk(w_alive, k=k_scan, dim=-1, largest=True, sorted=True)  # [B, H, N_c, k_scan]
         rank = torch.arange(k_scan, device=w_alive.device).view(1, 1, 1, k_scan)
         keep_rank = (rank < k_bh[:, :, None, None]) & (top_vals > 0.0)
@@ -574,7 +573,7 @@ class TriMemoryV2Layer(nn.Module):
         idx_k1 = k_bh.clamp(min=0, max=k_scan - 1)[:, :, None, None].expand(B, H, N_c, 1)
         v_k = torch.gather(top_vals, -1, idx_k)
         v_k1 = torch.gather(top_vals, -1, idx_k1)
-        has_evict = v_k1 > 0.0
+        has_evict = (k_bh[:, :, None, None] < T) & (v_k1 > 0.0)
         tau = 0.5 * (v_k + v_k1)
         soft_keep = torch.sigmoid(ste_slope * (w_alive - tau))
         ste_keep = torch.where(has_evict, hard_keep + (soft_keep - soft_keep.detach()), hard_keep)

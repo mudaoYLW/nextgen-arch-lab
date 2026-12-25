@@ -174,6 +174,16 @@ def test_tri_memory_v2_capacity_dropout_causality_and_no_dead_params() -> None:
     assert float(tri.decay_proj.weight.grad.abs().sum()) > 0.0
     assert float(tri.beta_proj.weight.grad.abs().sum()) > 0.0
 
+    # Regression check: mixed k_bh where one head has k==T (full) and another has k=3 (tight)
+    w_test = (torch.rand(1, 2, 2, 16) + 0.1).requires_grad_(True)
+    k_mixed = torch.tensor([[16, 3]], dtype=torch.long)
+    mask_mixed = tri._apply_ste_topk_capacity(w_test, k_mixed)
+    assert int((mask_mixed[0, 0, 1] > 0.5).sum()) == 16
+    assert int((mask_mixed[0, 1, 1] > 0.5).sum()) == 3
+    mask_mixed.sum().backward()
+    assert float(w_test.grad[0, 1].abs().sum()) > 0.0
+    assert float(w_test.grad[0, 0].abs().sum()) == 0.0
+
 
 def test_tri_memory_v2_eviction_consolidation_recovers_alive_and_blocks_stale() -> None:
     """Verify optional streaming eviction consolidation refreshes alive evicted slots into M while blocking stale slots."""
