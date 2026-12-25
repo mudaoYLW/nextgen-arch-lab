@@ -44,6 +44,8 @@ class StreamModelConfig:
     epi_write_thresh: float = 0.05
     titans_mem_mult: int = 1
     rope_theta: float = 10000.0
+    use_rope: bool = True
+    emb_init_std: float = 0.02
     enable_scratchpad: bool = True
     enable_episodic: bool = True
 
@@ -102,15 +104,24 @@ class SwiGLU(nn.Module):
 
 
 class GatedCausalAttention(nn.Module):
-    """Frontier Pre-RMSNorm Attention: QK-Norm + RoPE + Sliding-Window/Full SDPA + G1 Sigmoid Output Gate."""
+    """Pre-RMSNorm Attention: QK-Norm + optional RoPE + Sliding-Window/Full SDPA + G1 Sigmoid Output Gate."""
 
-    def __init__(self, d_model: int, n_heads: int, *, window_size: int | None = None, rope_theta: float = 10000.0) -> None:
+    def __init__(
+        self,
+        d_model: int,
+        n_heads: int,
+        *,
+        window_size: int | None = None,
+        rope_theta: float = 10000.0,
+        use_rope: bool = True,
+    ) -> None:
         super().__init__()
         self.d_model = d_model
         self.n_heads = n_heads
         self.head_dim = d_model // n_heads
         self.window_size = window_size
         self.rope_theta = rope_theta
+        self.use_rope = bool(use_rope)
 
         self.qkvg = nn.Linear(d_model, 4 * d_model, bias=False)
         self.q_norm = nn.RMSNorm(self.head_dim)
@@ -133,9 +144,10 @@ class GatedCausalAttention(nn.Module):
         g = g.view(B, T, H, dh).transpose(1, 2)
 
         offset = 0 if kv_cache is None else kv_cache[2]
-        cos, sin = _rope_cos_sin(T, dh, x.device, q.dtype, offset=offset, theta=self.rope_theta)
-        q = _apply_rope(q, cos, sin)
-        k = _apply_rope(k, cos, sin)
+        if self.use_rope:
+            cos, sin = _rope_cos_sin(T, dh, x.device, q.dtype, offset=offset, theta=self.rope_theta)
+            q = _apply_rope(q, cos, sin)
+            k = _apply_rope(k, cos, sin)
 
         if kv_cache is not None:
             prev_k, prev_v, _ = kv_cache
@@ -440,44 +452,78 @@ class TriMemoryFastLayer(nn.Module):
 # ---------------------------------------------------------------------------
 
 class GatedDeltaNetFastLayer(nn.Module):
-    """M1 Frontier Baseline: Pure Chunk-Trace-Stabilized Multi-Head Gated DeltaNet (O(1) linear state)."""
+    """M1 Baseline: Exact Per-Token Multi-Head Gated DeltaNet (Yang et al., ICLR 2025) via Chunkwise WY Representation.
 
-    def __init__(self, d_model: int, n_heads: int, *, chunk_size: int = 16) -> None:
+    Implements the exact token-by-token recurrence:
+        M_t = alpha_t * M_{t-1} * (I - beta_t * k_t k_t^T) + beta_t * v_t k_t^T
+        y_t = M_t q_t
+    with per-token data-dependent decay `alpha_t in (0, 1)` and Householder write gate `beta_t in (0, 2)`.
+    Chunkwise WY solves `(I + A) [U_wy, W_wy] = [beta*V, (beta*exp(L))*K]` in parallel across chunks and
+    is mathematically identical to the token-by-token recurrence for any chunk size.
+    """
+
+    def __init__(self, d_model: int, n_heads: int, *, chunk_size: int = 16, allow_neg_eigval: bool = True) -> None:
         super().__init__()
         self.d_model = d_model
         self.n_heads = n_heads
         self.head_dim = d_model // n_heads
         self.chunk_size = int(chunk_size)
+        self.beta_scale = 2.0 if allow_neg_eigval else 1.0
 
         self.qkvg_proj = nn.Linear(d_model, 4 * d_model, bias=False)
         self.decay_proj = nn.Linear(d_model, n_heads, bias=True)
-        nn.init.constant_(self.decay_proj.bias, 2.5)
+        nn.init.constant_(self.decay_proj.bias, 3.0)
         self.beta_proj = nn.Linear(d_model, n_heads, bias=True)
-        nn.init.constant_(self.beta_proj.bias, 0.0)
+        nn.init.constant_(self.beta_proj.bias, -0.5)
         self.o_proj = nn.Linear(d_model, d_model, bias=False)
         nn.init.normal_(self.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(max(1, n_heads)))
 
     def init_state(self, batch_size: int, device: torch.device) -> torch.Tensor:
         return torch.zeros(batch_size, self.n_heads, self.head_dim, self.head_dim, dtype=torch.float32, device=device)
 
-    def _step_chunk(
-        self,
-        qc: torch.Tensor,
-        kc: torch.Tensor,
-        vc: torch.Tensor,
-        gamma_c: torch.Tensor,
-        beta_c: torch.Tensor,
-        M: torch.Tensor,
+    @staticmethod
+    def _wy_chunkwise(
+        q_c: torch.Tensor,      # [B, H, N_c, C, d]
+        k_c: torch.Tensor,      # [B, H, N_c, C, d]
+        v_c: torch.Tensor,      # [B, H, N_c, C, d]
+        log_a: torch.Tensor,    # [B, H, N_c, C]
+        b_c: torch.Tensor,      # [B, H, N_c, C]
+        M: torch.Tensor,        # [B, H, d, d]
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        Mt = M.transpose(-1, -2)
-        y = torch.matmul(qc, Mt)
-        v_hat = torch.matmul(kc, Mt)
-        err = vc - v_hat
-        # Tight Gershgorin spectral bound on K^T K (1.0 on orthogonal keys, C on identical keys)
-        denom = torch.matmul(kc, kc.transpose(-1, -2)).abs().sum(dim=-1).amax(dim=-1).clamp_min(1.0)
-        scale = beta_c / denom
-        new_M = gamma_c[..., None, None] * M + scale[..., None, None] * torch.matmul(err.transpose(-1, -2), kc)
-        return y, new_M
+        B, H, N_c, C, d = q_c.shape
+        device = q_c.device
+        L = torch.cumsum(log_a, dim=-1)  # [B, H, N_c, C]
+        L_diff = (L.unsqueeze(-1) - L.unsqueeze(-2)).clamp(min=-30.0, max=0.0)
+        idx = torch.arange(C, device=device)
+        strict_lower = idx[:, None] > idx[None, :]
+        causal_lower = idx[:, None] >= idx[None, :]
+        G_strict = torch.exp(L_diff) * strict_lower
+        G_causal = torch.exp(L_diff) * causal_lower
+
+        kk = torch.matmul(k_c, k_c.transpose(-1, -2))
+        A = b_c.unsqueeze(-1) * G_strict * kk
+        eye = torch.eye(C, dtype=torch.float32, device=device).view(1, 1, 1, C, C)
+        exp_L = torch.exp(L.clamp(min=-30.0, max=0.0))
+
+        rhs = torch.cat([b_c.unsqueeze(-1) * v_c, (b_c * exp_L).unsqueeze(-1) * k_c], dim=-1)
+        UW = torch.linalg.solve_triangular(eye + A, rhs, upper=False, unitriangular=True)
+        U_wy, W_wy = UW.chunk(2, dim=-1)
+
+        qk = torch.matmul(q_c, k_c.transpose(-1, -2)) * G_causal
+        ys: list[torch.Tensor] = []
+        for ci in range(N_c):
+            Mt = M.transpose(-1, -2)
+            U_c = U_wy[:, :, ci] - torch.matmul(W_wy[:, :, ci], Mt)
+            y_inter = exp_L[:, :, ci].unsqueeze(-1) * torch.matmul(q_c[:, :, ci], Mt)
+            y_intra = torch.matmul(qk[:, :, ci], U_c)
+            ys.append(y_inter + y_intra)
+
+            L_end = L[:, :, ci, -1:]  # [B, H, 1]
+            decay_end = torch.exp(L_end.clamp(min=-30.0, max=0.0)).unsqueeze(-1)  # [B, H, 1, 1]
+            k_scaled = torch.exp((L_end - L[:, :, ci]).clamp(min=-30.0, max=0.0)).unsqueeze(-1) * k_c[:, :, ci]
+            M = decay_end * M + torch.matmul(U_c.transpose(-1, -2), k_scaled)
+
+        return torch.cat(ys, dim=2), M
 
     def forward(self, u: torch.Tensor) -> torch.Tensor:
         B, T_orig, D = u.shape
@@ -494,16 +540,19 @@ class GatedDeltaNetFastLayer(nn.Module):
         v = v.view(B, T, H, d).transpose(1, 2).float().view(B, H, N_c, C, d)
         g = torch.sigmoid(g.view(B, T, H, d).transpose(1, 2).float())
 
-        u_cm = u_pad.view(B, N_c, C, D).mean(dim=2)
-        gamma_all = torch.sigmoid(self.decay_proj(u_cm).transpose(1, 2).float())
-        beta_all = torch.sigmoid(self.beta_proj(u_cm).transpose(1, 2).float())
+        log_a = F.logsigmoid(self.decay_proj(u_pad).transpose(1, 2).float())
+        beta = self.beta_scale * torch.sigmoid(self.beta_proj(u_pad).transpose(1, 2).float())
+        if pad > 0:
+            log_a = log_a.clone()
+            beta = beta.clone()
+            log_a[:, :, T_orig:] = 0.0
+            beta[:, :, T_orig:] = 0.0
 
         M = self.init_state(B, u.device)
-        ys = []
-        for ci in range(N_c):
-            yc, M = self._step_chunk(q[:, :, ci], k[:, :, ci], v[:, :, ci], gamma_all[:, :, ci], beta_all[:, :, ci], M)
-            ys.append(yc)
-        y = (g * torch.cat(ys, dim=2))[:, :, :T_orig, :].to(u.dtype)
+        y_all, _ = self._wy_chunkwise(
+            q, k, v, log_a.view(B, H, N_c, C), beta.view(B, H, N_c, C), M
+        )
+        y = (g * y_all)[:, :, :T_orig, :].to(u.dtype)
         return self.o_proj(y.transpose(1, 2).contiguous().view(B, T_orig, D))
 
     @torch.no_grad()
@@ -515,10 +564,14 @@ class GatedDeltaNetFastLayer(nn.Module):
         k = F.normalize(k.view(B, C_act, H, d).transpose(1, 2).float(), p=2, dim=-1, eps=1e-5)
         v = v.view(B, C_act, H, d).transpose(1, 2).float()
         g = torch.sigmoid(g.view(B, C_act, H, d).transpose(1, 2).float())
-        u_mean = u_chunk.mean(dim=1)
-        gamma_c = torch.sigmoid(self.decay_proj(u_mean).float())
-        beta_c = torch.sigmoid(self.beta_proj(u_mean).float())
-        y, new_M = self._step_chunk(q, k, v, gamma_c, beta_c, M)
+
+        log_a = F.logsigmoid(self.decay_proj(u_chunk).transpose(1, 2).float())
+        beta = self.beta_scale * torch.sigmoid(self.beta_proj(u_chunk).transpose(1, 2).float())
+
+        y, new_M = self._wy_chunkwise(
+            q.unsqueeze(2), k.unsqueeze(2), v.unsqueeze(2),
+            log_a.unsqueeze(2), beta.unsqueeze(2), M,
+        )
         out = self.o_proj((g * y).to(u_chunk.dtype).transpose(1, 2).contiguous().view(B, C_act, D))
         return out, new_M
 
@@ -532,7 +585,12 @@ class TitansState:
 
 
 class TitansFastMLPLayer(nn.Module):
-    """M2 Frontier Baseline: Titans-MAG Nonlinear 2-Layer SiLU MLP Fast Memory with Exact Analytic Momentum SGD."""
+    """M2 Baseline: Titans-MAG Nonlinear 2-Layer SiLU MLP Fast Memory with Per-Token Surprise Gating.
+
+    Fixes the historical `/ C` gradient starvation bug: each token produces its own surprise/write step
+    `theta_t = sigmoid(theta_proj(u_t))`, and the chunk gradient is normalized by `theta_sum.clamp_min(1.0)`
+    (rather than `C`), enabling genuine 1-shot updates on sparse informative tokens while preventing blowup.
+    """
 
     def __init__(self, d_model: int, n_heads: int, *, chunk_size: int = 16, mem_mult: int = 1) -> None:
         super().__init__()
@@ -544,16 +602,16 @@ class TitansFastMLPLayer(nn.Module):
 
         self.qkvg_proj = nn.Linear(d_model, 4 * d_model, bias=False)
         self.alpha_proj = nn.Linear(d_model, n_heads, bias=True)
-        nn.init.constant_(self.alpha_proj.bias, 2.5)
+        nn.init.constant_(self.alpha_proj.bias, 3.0)
         self.eta_proj = nn.Linear(d_model, n_heads, bias=True)
         nn.init.constant_(self.eta_proj.bias, 0.5)
         self.theta_proj = nn.Linear(d_model, n_heads, bias=True)
-        nn.init.constant_(self.theta_proj.bias, -0.5)
+        nn.init.constant_(self.theta_proj.bias, -1.0)
 
         scale1 = 1.0 / math.sqrt(self.head_dim)
         scale2 = 1.0 / math.sqrt(self.mem_hidden)
         self.W1_init = nn.Parameter(torch.randn(1, n_heads, self.mem_hidden, self.head_dim) * scale1 * 0.5)
-        self.W2_init = nn.Parameter(torch.randn(1, n_heads, self.head_dim, self.mem_hidden) * scale2 * 0.2)
+        self.W2_init = nn.Parameter(torch.randn(1, n_heads, self.head_dim, self.mem_hidden) * scale2 * 0.5)
 
         self.o_proj = nn.Linear(d_model, d_model, bias=False)
         nn.init.normal_(self.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(max(1, n_heads)))
@@ -572,18 +630,20 @@ class TitansFastMLPLayer(nn.Module):
 
     @staticmethod
     def _step_chunk(
-        qc: torch.Tensor,
-        kc: torch.Tensor,
-        vc: torch.Tensor,
-        alpha_c: torch.Tensor,
-        eta_c: torch.Tensor,
-        theta_c: torch.Tensor,
+        qc: torch.Tensor,       # [B, H, C, d]
+        kc: torch.Tensor,       # [B, H, C, d]
+        vc: torch.Tensor,       # [B, H, C, d]
+        alpha_c: torch.Tensor,  # [B, H]
+        eta_c: torch.Tensor,    # [B, H]
+        theta_tok: torch.Tensor,# [B, H, C] per-token surprise/step gate
         st: TitansState,
     ) -> tuple[torch.Tensor, TitansState]:
         y, _, _ = TitansFastMLPLayer._mlp_fwd(qc, st.W1, st.W2)
-        C = float(kc.shape[2])
         pred, z1, h1 = TitansFastMLPLayer._mlp_fwd(kc, st.W1, st.W2)
-        diff = (pred - vc) / C
+
+        # Normalize by active per-token write mass (clamp_min=1.0), NOT chunk size C!
+        theta_sum = theta_tok.sum(dim=-1).clamp_min(1.0)  # [B, H]
+        diff = (theta_tok.unsqueeze(-1) * (pred - vc)) / theta_sum[..., None, None]
         gW2 = torch.matmul(diff.transpose(-1, -2), h1)
         dh1 = torch.matmul(diff, st.W2)
         sig = torch.sigmoid(z1)
@@ -591,17 +651,18 @@ class TitansFastMLPLayer(nn.Module):
         gW1 = torch.matmul(dz1.transpose(-1, -2), kc)
 
         g_norm = torch.sqrt((gW1 * gW1).sum(dim=(-2, -1)) + (gW2 * gW2).sum(dim=(-2, -1)) + 1e-6)
-        clip = (1.0 / g_norm.clamp_min(1.0))[..., None, None]
+        clip = (5.0 / g_norm.clamp_min(5.0))[..., None, None]
         gW1 = gW1 * clip
         gW2 = gW2 * clip
 
-        a = alpha_c[..., None, None]
+        # Write-gated retention: chunks with near-zero writes preserve memory cleanly
+        w_bar = theta_tok.mean(dim=-1)
+        a_eff = (1.0 - w_bar * (1.0 - alpha_c))[..., None, None]
         e = eta_c[..., None, None]
-        th = theta_c[..., None, None] * 0.5
-        new_S1 = e * st.S1 - th * gW1
-        new_S2 = e * st.S2 - th * gW2
-        new_W1 = a * st.W1 + new_S1
-        new_W2 = a * st.W2 + new_S2
+        new_S1 = e * st.S1 - gW1
+        new_S2 = e * st.S2 - gW2
+        new_W1 = a_eff * st.W1 + new_S1
+        new_W2 = a_eff * st.W2 + new_S2
         return y, TitansState(new_W1, new_W2, new_S1, new_S2)
 
     def forward(self, u: torch.Tensor) -> torch.Tensor:
@@ -622,14 +683,18 @@ class TitansFastMLPLayer(nn.Module):
         u_cm = u_pad.view(B, N_c, C, D).mean(dim=2)
         alpha_all = torch.sigmoid(self.alpha_proj(u_cm).transpose(1, 2).float())
         eta_all = torch.sigmoid(self.eta_proj(u_cm).transpose(1, 2).float())
-        theta_all = torch.sigmoid(self.theta_proj(u_cm).transpose(1, 2).float())
+        theta_all = torch.sigmoid(self.theta_proj(u_pad).transpose(1, 2).float())
+        if pad > 0:
+            theta_all = theta_all.clone()
+            theta_all[:, :, T_orig:] = 0.0
+        theta_c = theta_all.view(B, H, N_c, C)
 
         st = self.init_state(B, u.device)
         ys = []
         for ci in range(N_c):
             yc, st = self._step_chunk(
                 q[:, :, ci], k[:, :, ci], v[:, :, ci],
-                alpha_all[:, :, ci], eta_all[:, :, ci], theta_all[:, :, ci], st,
+                alpha_all[:, :, ci], eta_all[:, :, ci], theta_c[:, :, ci], st,
             )
             ys.append(yc)
         y = (g * torch.cat(ys, dim=2))[:, :, :T_orig, :].to(u.dtype)
@@ -647,25 +712,34 @@ class TitansFastMLPLayer(nn.Module):
         u_mean = u_chunk.mean(dim=1)
         alpha_c = torch.sigmoid(self.alpha_proj(u_mean).float())
         eta_c = torch.sigmoid(self.eta_proj(u_mean).float())
-        theta_c = torch.sigmoid(self.theta_proj(u_mean).float())
-        y, new_st = self._step_chunk(q, k, v, alpha_c, eta_c, theta_c, st)
+        theta_tok = torch.sigmoid(self.theta_proj(u_chunk).transpose(1, 2).float())
+        y, new_st = self._step_chunk(q, k, v, alpha_c, eta_c, theta_tok, st)
         out = self.o_proj((g * y).to(u_chunk.dtype).transpose(1, 2).contiguous().view(B, C_act, D))
         return out, new_st
 
 
 # ---------------------------------------------------------------------------
-# Unified Pure-Token Sequence Model (`M0-Full`, `M0-Window`, `M1-GDN`, `M2-Titans`, `A10-*`)
+# Unified Pure-Token Sequence Model
+#   M0-Full / M0-Full-NoPE / M0-Full-Matched / M0-Full-NoPE-Matched / M0-Window
+#   M1-GDN / M2-Titans / A10-Full / A10-NoEpi / A10-NoScratch
 # ---------------------------------------------------------------------------
+
+FULL_ATTN_ARCHS = frozenset({"M0-Full", "M0-Full-NoPE", "M0-Full-Matched", "M0-Full-NoPE-Matched"})
+NO_FAST_ARCHS = FULL_ATTN_ARCHS | {"M0-Window"}
+
 
 class UnifiedStreamBlock(nn.Module):
     def __init__(self, arch: str, cfg: StreamModelConfig, *, d_ff: int) -> None:
         super().__init__()
         self.arch = arch
         self.norm1 = nn.RMSNorm(cfg.d_model)
-        win = None if arch == "M0-Full" else cfg.window_size
-        self.attn = GatedCausalAttention(cfg.d_model, cfg.n_heads, window_size=win, rope_theta=cfg.rope_theta)
+        win = None if arch in FULL_ATTN_ARCHS else cfg.window_size
+        use_rope = False if "NoPE" in arch else cfg.use_rope
+        self.attn = GatedCausalAttention(
+            cfg.d_model, cfg.n_heads, window_size=win, rope_theta=cfg.rope_theta, use_rope=use_rope
+        )
 
-        self.has_fast = arch not in ("M0-Full", "M0-Window")
+        self.has_fast = arch not in NO_FAST_ARCHS
         if self.has_fast:
             self.norm_mem = nn.RMSNorm(cfg.d_model)
             if arch == "M1-GDN":
@@ -711,11 +785,7 @@ class UnifiedStreamBlock(nn.Module):
 
 
 class StreamLanguageModel(nn.Module):
-    """Unified pure-token Causal LM supporting `M0-Full`, `M0-Window`, `M1-GDN`, `M2-Titans`, `A10-Full/NoEpi/NoScratch`.
-
-    Automatically adjusts `d_ff` for `M0-Full` / `M0-Window` (which lack a fast memory sublayer)
-    so ALL architectures have **tight parameter parity (< 3% delta)** at `1m`, `10m`, and `45m`!
-    """
+    """Unified pure-token Causal LM supporting fair M0 / M1-GDN / M2-Titans / A10 comparisons."""
 
     def __init__(self, arch: str, cfg: StreamModelConfig, *, grad_checkpoint: bool = False) -> None:
         super().__init__()
@@ -724,23 +794,27 @@ class StreamLanguageModel(nn.Module):
         self.grad_checkpoint = bool(grad_checkpoint)
         self.tok_emb = nn.Embedding(cfg.vocab_size, cfg.d_model)
 
-        # Match total slow parameters fairly: M0 lacks the 5*D^2 fast-memory projections, so boost M0's SwiGLU FFN!
         base_ff = int(round(cfg.d_model * cfg.ffn_mult / 16.0)) * 16
-        if arch in ("M0-Full", "M0-Window"):
+        if arch in ("M0-Full-Matched", "M0-Full-NoPE-Matched"):
+            # Match BOTH slow parameter count AND increase attention depth (1.5x layers, standard FFN)
+            n_layers = max(1, int(round(cfg.n_layers * 1.4)))
+            d_ff = base_ff
+        elif arch in NO_FAST_ARCHS:
+            n_layers = cfg.n_layers
             d_ff = int(round((base_ff + (5.0 / 3.0) * cfg.d_model) / 16.0)) * 16
         else:
+            n_layers = cfg.n_layers
             d_ff = base_ff
 
-        self.blocks = nn.ModuleList([UnifiedStreamBlock(arch, cfg, d_ff=d_ff) for _ in range(cfg.n_layers)])
+        self.blocks = nn.ModuleList([UnifiedStreamBlock(arch, cfg, d_ff=d_ff) for _ in range(n_layers)])
         self.final_norm = nn.RMSNorm(cfg.d_model)
         self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
         self.lm_head.weight = self.tok_emb.weight
-        self.logit_scale = 1.0 / math.sqrt(float(cfg.d_model))
 
-        # Scale-invariant O(1) residual stream init (RMS=1.0 matching RMSNorm across 1M -> 16M -> 59M)
-        # + depth-scaled residual output projections so token identity is preserved cleanly at Layer 0!
-        nn.init.normal_(self.tok_emb.weight, mean=0.0, std=1.0)
-        res_scale = 1.0 / math.sqrt(2.0 * float(cfg.n_layers))
+        # Standard fair init (default std=0.02 -> logit_scale=1.0, avoiding tied self-repetition logit spike)
+        nn.init.normal_(self.tok_emb.weight, mean=0.0, std=float(cfg.emb_init_std))
+        self.logit_scale = 1.0 if cfg.emb_init_std < 0.1 else (1.0 / math.sqrt(float(cfg.d_model)))
+        res_scale = 1.0 / math.sqrt(2.0 * float(n_layers))
         for blk in self.blocks:
             blk.attn.o_proj.weight.data.mul_(res_scale)
             blk.ffn.w_down.weight.data.mul_(res_scale)
@@ -760,7 +834,7 @@ class StreamLanguageModel(nn.Module):
 
     @torch.no_grad()
     def forward_streaming(self, tokens: torch.Tensor) -> torch.Tensor:
-        """Process arbitrarily long token streams (`T = 2048..16384+`) chunk-by-chunk with O(1) memory for A10/GDN/Titans!"""
+        """Process arbitrarily long token streams chunk-by-chunk with O(1) memory for A10/GDN/Titans."""
         B, T = tokens.shape
         C = self.cfg.chunk_size
         dev = tokens.device

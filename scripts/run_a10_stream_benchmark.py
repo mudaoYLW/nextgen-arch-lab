@@ -152,26 +152,27 @@ def train_and_eval_one(
     eval_batches: int,
     extrap_lengths: tuple[int, ...],
     use_compile: bool = True,
-    aux_lm_weight: float = 0.02,
+    aux_lm_weight: float = 0.1,
+    epi_bank_size: int | None = None,
 ) -> dict:
     from ruleshift.stream.benchmark import PAD_TOK
 
     torch.manual_seed(seed)
     np.random.seed(seed)
     use_ckpt = scale in ("45m", "50m")
-    model = build_stream_model(arch, scale=scale, grad_checkpoint=use_ckpt).to(device)
+    overrides: dict = {}
+    if epi_bank_size is not None:
+        overrides["epi_bank_size"] = int(epi_bank_size)
+    model = build_stream_model(arch, scale=scale, grad_checkpoint=use_ckpt, **overrides).to(device)
     n_params = model.num_parameters()
 
-    # Keep an eager handle for exact chunk-streaming evaluation (`forward_streaming`),
-    # while compiling each Transformer/Memory block for 3.7x-7.8x faster training on CUDA!
+    # Keep an eager handle for exact chunk-streaming evaluation (`forward_streaming`).
     train_model = model
     if use_compile and device.type == "cuda":
         for i in range(len(model.blocks)):
             model.blocks[i] = torch.compile(model.blocks[i])
 
-    # Proper muP LR scaling across 1M -> 16M -> 59M (identically applied to ALL architectures!):
-    # - 2D hidden weight matrices scale down with width `d^-0.35` (wd=0.02)
-    # - Embeddings + 1D norms/biases/scalar memory gates keep scale-invariant O(1) LR (wd=0.0)
+    # Identical muP-scaled AdamW applied to ALL architectures:
     base_lr = 1.5e-3 if lr is None else lr
     d = model.cfg.d_model
     hidden_lr = base_lr / ((d / 128.0) ** 0.35)
@@ -208,7 +209,6 @@ def train_and_eval_one(
     with ThreadPoolExecutor(max_workers=1) as prefetch_ex:
         fut = prefetch_ex.submit(_make_batch_cpu)
         for step in range(1, steps + 1):
-            # Cosine LR schedule with linear warmup (per-group muP scaling preserved!)
             if step <= warmup:
                 mult = float(step) / float(warmup)
             else:
@@ -258,7 +258,7 @@ def train_and_eval_one(
                 dt = time.perf_counter() - t0
                 tok_s = (step * batch_size * seq_len) / max(1e-6, dt)
                 print(
-                    f"  [{arch:<13} {scale}] step {step:5d}/{steps} | ans_loss={ema_loss:.3f} | "
+                    f"  [{arch:<20} {scale} s={seed}] step {step:5d}/{steps} | ans_loss={ema_loss:.3f} | "
                     f"train_acc={ema_acc*100:5.1f}% | lr={cur_lr:.2e} | {tok_s/1e3:5.1f}k tok/s | {dt:5.1f}s",
                     flush=True,
                 )
@@ -267,7 +267,6 @@ def train_and_eval_one(
         torch.cuda.synchronize()
     train_s = time.perf_counter() - t0
 
-    # Unwrap compiled blocks before streaming evaluation (forward_streaming calls blk.forward_streaming_chunk directly)
     if use_compile and device.type == "cuda":
         for i in range(len(model.blocks)):
             if hasattr(model.blocks[i], "_orig_mod"):
@@ -281,6 +280,7 @@ def train_and_eval_one(
         "arch": arch,
         "scale": scale,
         "params": n_params,
+        "epi_bank_size": model.cfg.epi_bank_size,
         "steps": steps,
         "batch_size": batch_size,
         "seq_len": seq_len,
@@ -296,29 +296,54 @@ def train_and_eval_one(
         for L in extrap_lengths
     )
     print(
-        f"\n>>> [{arch:<13} | {scale} | params={n_params:10,d} | {train_s:5.1f}s | {res['train_tok_per_s']/1e3:5.1f}k tok/s]\n"
-        f"    S1(CompZS)={metrics['S1_acc']*100:5.1f}% | S2(Galois) pre={metrics['S2_pre']*100:5.1f}% post_shift={metrics['S2_post_shift']*100:5.1f}%\n"
+        f"\n>>> [{arch:<20} | {scale} | s={seed} | params={n_params:10,d} | {train_s:5.1f}s | {res['train_tok_per_s']/1e3:5.1f}k tok/s]\n"
+        f"    S1={metrics['S1_acc']*100:5.1f}% | S2 pre={metrics['S2_pre']*100:5.1f}% post={metrics['S2_post_shift']*100:5.1f}%\n"
         f"    S3@512 W0={metrics['S3_512_w0_ret']*100:5.1f}% | {ext_str}\n"
-        f"    S4(Hybrid) reg={metrics['S4_reg_zs']*100:5.1f}% exc={metrics['S4_exc_1s']*100:5.1f}% HMean={metrics['S4_harm']*100:5.1f}% | S5(Noise30%)={metrics['S5_acc']*100:5.1f}%\n"
-        f"    === COMPOSITE = {metrics['composite']*100:5.1f}% ===",
+        f"    S4 reg={metrics['S4_reg_zs']*100:5.1f}% exc={metrics['S4_exc_1s']*100:5.1f}% HM={metrics['S4_harm']*100:5.1f}% | S5(Noise30%)={metrics['S5_acc']*100:5.1f}%\n"
+        f"    COMPOSITE = {metrics['composite']*100:5.1f}%",
         flush=True,
     )
     return res
 
 
+def _aggregate_by_arch(results: list[dict]) -> dict[str, dict]:
+    by_arch: dict[str, list[dict]] = {}
+    for r in results:
+        by_arch.setdefault(r["arch"], []).append(r)
+    agg: dict[str, dict] = {}
+    for arch, runs in by_arch.items():
+        metric_keys = list(runs[0]["metrics"].keys())
+        mean_m: dict[str, float] = {}
+        std_m: dict[str, float] = {}
+        for k in metric_keys:
+            vals = [float(r["metrics"][k]) for r in runs]
+            mean_m[k] = float(np.mean(vals))
+            std_m[k] = float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0
+        agg[arch] = {
+            "n_seeds": len(runs),
+            "seeds": [r["seed"] for r in runs],
+            "params": runs[0]["params"],
+            "mean": mean_m,
+            "std": std_m,
+        }
+    return agg
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scale", default="1m", choices=("debug", "1m", "10m", "45m"))
-    ap.add_argument("--models", default="M0-Full,M0-Window,M1-GDN,M2-Titans,A10-Full,A10-NoEpi,A10-NoScratch")
+    ap.add_argument("--models", default="M0-Full,M0-Full-NoPE-Matched,M0-Window,M1-GDN,M2-Titans,A10-Full")
     ap.add_argument("--steps", type=int, default=3500)
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--seq-len", type=int, default=512)
     ap.add_argument("--lr", type=float, default=None)
-    ap.add_argument("--aux-lm-weight", type=float, default=0.0)
+    ap.add_argument("--aux-lm-weight", type=float, default=0.1)
+    ap.add_argument("--epi-bank-size", type=int, default=None)
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--eval-batches", type=int, default=8)
     ap.add_argument("--extrap", default="2048,4096")
-    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--seed", type=int, default=42, help="Single seed (ignored if --seeds is set)")
+    ap.add_argument("--seeds", default="", help="Comma-separated multi-seed list, e.g. 42,123,777")
     ap.add_argument("--device", default="auto")
     ap.add_argument("--no-bf16", action="store_true")
     ap.add_argument("--out", default="a10_stream_results.json")
@@ -333,9 +358,11 @@ def main() -> None:
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     extrap = tuple(int(x.strip()) for x in args.extrap.split(",") if x.strip())
+    seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()] if args.seeds.strip() else [args.seed]
 
     print(
-        f"=== A10 RULESHIFT-STREAM BENCHMARK | scale={args.scale} | device={device} | steps={args.steps} | bs={args.batch_size} | T={args.seq_len} | aux_lm={args.aux_lm_weight} | compile={not args.no_compile} ===",
+        f"=== FAIR RULESHIFT-STREAM AUDIT | scale={args.scale} | device={device} | steps={args.steps} "
+        f"| bs={args.batch_size} | T={args.seq_len} | aux_lm={args.aux_lm_weight} | seeds={seeds} | epi_bank={args.epi_bank_size} ===",
         flush=True,
     )
     if device.type == "cuda":
@@ -344,36 +371,55 @@ def main() -> None:
     results = []
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    for arch in models:
-        results.append(
-            train_and_eval_one(
-                arch,
-                scale=args.scale,
-                steps=args.steps,
-                batch_size=args.batch_size,
-                seq_len=args.seq_len,
-                lr=args.lr,
-                seed=args.seed,
-                device=device,
-                use_bf16=(not args.no_bf16),
-                eval_batches=args.eval_batches,
-                extrap_lengths=extrap,
-                use_compile=(not args.no_compile),
-                aux_lm_weight=args.aux_lm_weight,
+    for seed in seeds:
+        for arch in models:
+            results.append(
+                train_and_eval_one(
+                    arch,
+                    scale=args.scale,
+                    steps=args.steps,
+                    batch_size=args.batch_size,
+                    seq_len=args.seq_len,
+                    lr=args.lr,
+                    seed=seed,
+                    device=device,
+                    use_bf16=(not args.no_bf16),
+                    eval_batches=args.eval_batches,
+                    extrap_lengths=extrap,
+                    use_compile=(not args.no_compile),
+                    aux_lm_weight=args.aux_lm_weight,
+                    epi_bank_size=args.epi_bank_size,
+                )
             )
+            agg = _aggregate_by_arch(results)
+            payload = {
+                "scale": args.scale,
+                "device": str(device),
+                "steps": args.steps,
+                "batch_size": args.batch_size,
+                "seq_len": args.seq_len,
+                "seeds": seeds,
+                "aux_lm_weight": args.aux_lm_weight,
+                "epi_bank_size": args.epi_bank_size,
+                "results": results,
+                "summary_by_arch": agg,
+            }
+            out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    print("\n=== MULTI-SEED SUMMARY (mean +/- std) ===", flush=True)
+    for arch, s in _aggregate_by_arch(results).items():
+        m, sd = s["mean"], s["std"]
+        ext_k = f"S3_{extrap[0]}_w0_ret" if extrap else "S3_512_w0_ret"
+        print(
+            f"  {arch:<22} ({s['params']:9,d}) | Comp={m['composite']*100:5.1f}+/-{sd['composite']*100:4.1f}% "
+            f"| S1={m['S1_acc']*100:4.1f}+/-{sd['S1_acc']*100:3.1f} "
+            f"| S2p={m['S2_post_shift']*100:4.1f}+/-{sd['S2_post_shift']*100:3.1f} "
+            f"| {ext_k}={m[ext_k]*100:4.1f}+/-{sd[ext_k]*100:3.1f} "
+            f"| S4H={m['S4_harm']*100:4.1f}+/-{sd['S4_harm']*100:3.1f} "
+            f"| S5={m['S5_acc']*100:4.1f}+/-{sd['S5_acc']*100:3.1f}",
+            flush=True,
         )
-        payload = {
-            "scale": args.scale,
-            "device": str(device),
-            "steps": args.steps,
-            "batch_size": args.batch_size,
-            "seq_len": args.seq_len,
-            "seed": args.seed,
-            "aux_lm_weight": args.aux_lm_weight,
-            "results": results,
-        }
-        out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    print(f"\nSaved A10 benchmark results to {args.out}", flush=True)
+    print(f"\nSaved fair audit results to {args.out}", flush=True)
 
 
 if __name__ == "__main__":

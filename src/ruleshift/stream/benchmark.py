@@ -405,10 +405,9 @@ def gen_s5_noisy_consensus(
     obs_list: list[tuple[int, int]] = []
     for x in keys:
         true_y = int(f_true[x])
-        corrupt_flags = [rng.random() < noise_prob for _ in range(4)]
-        if sum(corrupt_flags) >= 2:
-            corrupt_flags[0] = False
-            corrupt_flags[1] = False
+        # Exact i.i.d. Bernoulli(noise_prob) corruption across 5 observations per key
+        # (fixes historical clipping bug that silently lowered 30% noise to 20.15%).
+        corrupt_flags = [rng.random() < noise_prob for _ in range(5)]
         for cflag in corrupt_flags:
             if cflag:
                 bad_y = int(rng.integers(0, PRIME_P))
