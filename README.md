@@ -6,37 +6,38 @@
 
 ---
 
-## 当前主线成果：Phase 3（外部审计全量修复 + `TriMemory-V2` 3 种子实测）
+## 当前主线成果：Phase 4（第三轮审计全闭环 + 零 `[B,H,T,T]` Triton + WT103 协同消融与课程调度）
 
-在完成 Phase 2 后，我们对全仓做了第二轮外部代码与数据审计，逐条确认并修复了 7 项隐蔽缺陷（统一 `gdn_fla` 初始化并新增 `gdn_fla_hybrid`、`tri_memory_no_epi` 与赢家本体 `@M=32/24` 消融、补齐零 `0`-filler 捷径的 `random_filler=True` 考场、强制 `PPL@512` 走 `streaming=True`、WikiText-103 扩训 `3×` 至充分收敛区、多模板 + 未见措辞 Passkey、删除 V2 推理期死参数 `cons_logit`、编写无原子写 Flash 式 Triton System 3 算子以及修复 `conftest.py` 外部克隆兼容）。完整实测与负结果见 [**`docs/17_trimemory_v2_audit_and_results.md`**](docs/17_trimemory_v2_audit_and_results.md)，全部 3 种子原始数据位于 [`results/public_bench/`](results/public_bench/)。
+在第三轮外部代码审计后，我们修正了 `docs/17` 与 `README.md` 全部数据勘误，将支持每头 `tau_ow` 的 `fused_overwrite_hazard` 与官方 `fla` System 2 快速路径正式接入 `TriMemoryV2Layer`（端到端零 `[B,H,T,T]` 分配），修复了 `tau.detach()` 与 `epi_write_thresh=0.05` 流式同步，升级 `GatedCausalAttention` 为预分配 `StaticKVCache`（全仓 `59 passed` 零告警），并补齐了 **收敛版 WikiText-103 `tri_memory_v2_no_scratch` 消融**、**硬 `random_filler=True` Overwrite 容量预热课程** 与 **同配 `L=4, kv=32` `transformer_rope`** 3 种子实测。完整报告见 [**`docs/18_triton_zero_quad_vram_synergy_and_curriculum.md`**](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md)，全部原始 JSON 位于 [`results/public_bench/`](results/public_bench/)。
 
 ### 核心 3 种子实测汇总（Tesla T4，FP16，`mean ± std`）
 
-#### 1. 充分收敛版真实英文 WikiText-103（`18M / non_emb≈5.15M`，`29.5M tok`，全长强制 `streaming=True`）+ 多模板 Passkey（600 步 SFT）
+#### 1. 充分收敛版真实英文 WikiText-103（`18M / non_emb≈5.15M`，`29.5M tok`，全长强制 `streaming=True`）+ 多模板 Passkey + 真实 `StaticKVCache` 32K 剖面
 
-| 架构 | 预训练吞吐 | `Val PPL@512` ↓ *(`M=256`)* | `Val PPL@1024` ↓ *(`M=256`)* | 见过 4 模板 Passkey `512 / 1k / 2k / 4k` | **未见过 2 模板** Passkey `512 / 1k / 2k / 4k` | `T=32K` 状态显存 *(`B=2`)* |
+| 架构 | `18M` 训练步速 *(T4)* | `Val PPL@512` ↓ *(`M=256`)* | `Val PPL@1024` ↓ *(`M=256`)* | 见过 4 模板 Passkey `512 / 1k / 2k / 4k` | **未见过 2 模板** Passkey `512 / 1k / 2k / 4k` | `T=32K` 状态显存 / 吞吐 *(`B=2`)* |
 |---|---:|---:|---:|---|---|---:|
-| `transformer_rope` *($O(T)$)* | `57.0k/s` | **`60.64 ± 1.47`** | **`56.43 ± 1.83`** | `100.0 / 85.4 / 19.8 / 0.0%` | `83.3 / 38.5 / 4.2 / 0.0%` | `725.5 MiB`* |
-| `transformer_swa` *($O(1)$, $W=64$)* | `55.0k/s` | `65.69 ± 0.51` | `60.36 ± 0.55` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `36.4 MiB` |
-| `gdn_fla_hybrid` *(修复初始化, $O(1)$)* | `46.6k/s` | `65.05 ± 0.42` | `59.57 ± 0.71` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `35.9 MiB` |
-| **`tri_memory_v2`** *(Triton, $O(1)$)* | `28.5k/s` | **`62.89 ± 1.45`** | **`57.53 ± 1.65`** | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`93.8 / 89.1 / 72.9 / 70.8%`** | **`38.9 MiB`** |
+| `transformer_rope` *(`StaticKVCache`, $O(T)$)* | `61.8k/s` | **`60.64 ± 1.47`** | `56.43 ± 1.83` | `100.0 / 85.4 / 19.8 / 0.0%` | `83.3 / 38.5 / 4.2 / 0.0%` | `608.9 MiB` / `7.7k/s` |
+| `transformer_swa` *($O(1)$, $W=64$)* | `59.4k/s` | `65.69 ± 0.51` | `60.36 ± 0.55` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `37.0 MiB` / `15.2k/s` |
+| `gdn_fla_hybrid` *($O(1)$)* | `50.3k/s` | `65.05 ± 0.42` | `59.57 ± 0.71` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `36.3 MiB` / `9.8k/s` |
+| `tri_memory` *(V1, 3-sys)* | `32.5k/s` | `63.24 ± 0.32` | `57.45 ± 0.67` | `100.0 / 100.0 / 100.0 / 99.0%` | `91.1 / 84.4 / 81.2 / 75.0%` | `39.3 MiB` / `8.5k/s` |
+| `tri_memory_v2` *(3-sys, `p_zero=0.25`)* | `39.9k/s` | `62.89 ± 1.45` | `57.53 ± 1.65` | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`93.8 / 89.1 / 72.9 / 70.8%`** | `39.3 MiB` / `8.0k/s` |
+| **`tri_memory_v2_no_scratch`** *(**仅 `SWA + Sys3`**, 零 GDN)* | **`44.8k/s`** | **`61.73 ± 0.06`** | **`55.74 ± 0.29`** | `100.0 / 100.0 / 100.0 / 99.0%` | `87.0 / 81.2 / 76.0 / 65.6%` | **`39.3 MiB` / `10.5k/s`** |
 
-*\*注：最小参考实现每 64 步 `torch.cat` 约使 `RoPE` 显存峰值较静态预分配 KV（`384 MiB` + 激活）高 `~1.8×`，但 `tri_memory_v2` 的 $O(1)$ 常数状态（`38.9 MiB`）在 `32K` 下仍具 `~10×` 以上真实显存优势。*
+#### 2. 严格同配 `L=4, kv=32` 强制淘汰（`M=32 < kv`）与零 `0`-Filler 捷径（`random_filler=True`）MQAR / Overwrite（3 种子，`V=1024`）
 
-#### 2. 强制淘汰边界（`M=32 < kv`）与零 `0`-Filler 捷径（`random_filler=True`）MQAR / Overwrite（3 种子，`V=1024`）
-
-| 架构 | **标准 MQAR (`M=96`)** `ID / 4× / 16×` | **标准 MQAR 强制淘汰 (`M=32`)** `ID / 4× / 16×` | **硬 `random_filler=True` MQAR** `ID / 4× / 16×` | **硬 `random_filler=True` Overwrite (`T=256`)** `ID / 4× (stale)` |
+| 架构 | **标准 MQAR (`M=96`)** `ID / 4× / 16×` | **标准 MQAR 强淘汰 (`M=32`)** `ID / 4× / 16×` | **硬 `random_filler=True` MQAR** `ID / 4× / 16×` | **硬 `random_filler=True` Overwrite (`T=256`)** `ID / 4× (stale)` |
 |---|---|---|---|---|
-| `transformer_rope` | *(待补跑同配 `L=4, kv=32`)* | — | `99.1 / 60.3 / 12.5%` | `45.5 / 4.7%` (`26.8%`) |
-| `gdn_fla_hybrid` *(修复初始化)* | `57.0 / 38.9 / 28.1%` | — | `30.3 / 6.3 / 1.5%` | `0.1 / 0.1%` |
+| `transformer_rope` *(同配 `L=4, kv=32`)* | `99.7 / 51.1 / 10.0%` | — | `99.1 / 60.3 / 12.5%` | `45.5 / 4.7%` (`26.8%`) |
+| `gdn_fla_hybrid` | `57.0 / 38.9 / 28.1%` | — | `30.3 / 6.3 / 1.5%` | `0.1 / 0.1%` |
 | `tri_memory_no_epi` *(V1 去 Sys3)* | `86.4 / 34.2 / 17.4%` | — | `99.0 / 41.3 / 6.4%` | `0.1 / 0.1%` |
-| `tri_memory` *(V1)* | `99.6 / 99.4 / 80.0%` | `57.7 / 41.0 / 31.1%` | `98.0 / 46.3 / 18.9%` | **`67.8 / 21.7%`** (`3.5%`) *(M=24: `18.1 / 5.7%`)* |
-| **`tri_memory_v2`** *(纯可微 V2)* | **`99.6 / 95.2 / 92.0%`** | **`99.2 / 93.4 / 81.1%`** | **`99.3 / 86.6 / 43.6%`** *(M=32: **`92.5 / 67.2 / 36.3%`**)* | `46.5 / 19.9%` (`21.0%`) *(M=24: `0.2 / 0.1%` — **H2 未通过**)* |
+| `tri_memory` *(V1)* | `99.6 / 99.4 / 80.0%` | `57.7 / 41.0 / 31.1%` | `98.0 / 46.3 / 18.9%` | **`67.8`** / `21.7%` (`3.5%`) *(M=24: `18.1 / 5.7%`)* |
+| `tri_memory_v2` *(静态第 0 步丢弃)* | **`99.6 / 95.2 / 92.0%`** | **`99.2 / 93.4 / 81.1%`** | **`99.3 / 86.6 / 43.6%`** *(M=32: **`92.5 / 67.2 / 36.3%`**)* | `46.5 / 19.9%` (`21.0%`) *(M=24: `0.2 / 0.1%`)* |
+| **`tri_memory_v2` + 容量预热课程 (`0.35`)** | — | — | — | `64.7` / **`40.5%`** (`9.5%`) *(M=24: **`27.3 / 14.5%`**)* |
 
-- **已证实的正向证据**：(1) 充分收敛真实英文 WikiText-103（强制 `streaming=True`）上，`tri_memory_v2` 在 3/3 种子均领先修复初始化的 `gdn_fla_hybrid`（`-2.16 / -2.04` PPL）与 `SWA`，且多模板 Passkey 在见过表述 `512..4096`（`16× M`）全达 `100.0 ± 0.0%`、未见新表述 `4096` 仍达 `70.8%`（`RoPE` / `gdn_fla_hybrid` 均为 `0.0%`）；(2) 标准 MQAR 的 `M=32` 淘汰悬崖被纯可微 V2 彻底消除（`31.1% → 81.1%`, `+50.0pp`，无需流式 `@cons` 补丁），零捷径 `random_filler=True` MQAR 上较 V1 提升 `+40.3pp @4× / +24.7pp @16×`；(3) Flash 式 Triton 算子将 System 3 显存削减 `7.40×`、提速 `1.67×`。
-- **明确暴露的未解决短板**：(1) 在更难的 `T=256` `random_filler=True` Overwrite 上，从第 0 步开启静态 `60%` 容量丢弃会推迟/阻断相变（`tri_memory_v2@M=24` 停在 `0.2%`，**H2 未通过**，需后续验证预热退火课程）；(2) System 3 训练 FLOPs 仍为 $O(T^2)$ 且 System 2 尚无融合 Triton WY 内核，完整 18M 预训练速度（`28.5k tok/s`）慢于 `gdn_fla_hybrid`（`46.6k`）与 `RoPE`（`57.0k`）；(3) `100M+` 参数与多亿 token 规模缩放尚未验证。
+- **本轮最核心的奥卡姆剃刀发现**：(1) 在真实英文 WikiText-103 上，**去掉 System 2 的二元模型 `tri_memory_v2_no_scratch`（仅 `SWA + 容量约束内容覆写情景 KV`）** 反而以 **`61.73 ± 0.06 / 55.74 ± 0.29`** 全面优于三元 V2（`-1.16 / -1.79` PPL，方差缩小 `24×`）、V1（`-1.51 / -1.71` PPL）与官方 `gdn_fla_hybrid`（`-3.32 / -3.83` PPL），在 `T=1024` 甚至略胜全注意力 `RoPE`（`56.43`），且实训速度达 `gdn_fla_hybrid` 的 **`89.1%`**（`44.8k` vs `50.3k`）、`32K` 流式达 **`10.5k tok/s`**（同时快于 `gdn_fla_hybrid` 与 `StaticKVCache RoPE`）、显存低 **`15.5×`**；(2) System 2（GDN）的真正价值边界在于 **`N_active > M` 硬容量溢出区**（MQAR `M=32 < kv=64` 上提供 `+50.0pp` 兜底）；(3) 在硬 `random_filler=True` Overwrite 上，仅加入 `--capacity-warmup-frac 0.35` 即把 V2 的 `4×` 推至 **`40.5 ± 3.8%`**（近 2× 于 V1 `21.7%` 与静态 V2 `19.9%`），并把 `@M=24` 从 `0.2% / 0.1%` 救活至 **`27.3% / 14.5%`**。
+- **剩余诚实边界**：(1) System 3 虽已彻底消除 `[B,H,T,T]` 显存，但训练 FLOPs 仍为 $O(T^2)$，扩至 `T ≥ 4K` 长序列训练仍需块级 Top-$M$ 稀疏路由；(2) 硬 Overwrite `@M=24` 在 `3,000` 步下仍有种子方差（`[22.4, 3.3, 17.9%]`）；(3) `100M+` 参数与 RULER / BABILong 规模缩放尚未验证。
 
-*(前期 Phase 2 初版公开基准见 [`docs/15_fair_audit_and_public_benchmarks.md`](docs/15_fair_audit_and_public_benchmarks.md)，V2 理论与审计修订预注册见 [`docs/16_trimemory_theory_and_overflow_distillation.md`](docs/16_trimemory_theory_and_overflow_distillation.md)。)*
+*(编年报告：Phase 2 初版公开基准 [`docs/15`](docs/15_fair_audit_and_public_benchmarks.md) · V2 理论预注册 [`docs/16`](docs/16_trimemory_theory_and_overflow_distillation.md) · Phase 3 V2 实测 [`docs/17`](docs/17_trimemory_v2_audit_and_results.md) · Phase 4 审计闭环与协同消融 [`docs/18`](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md)。)*
 
 ---
 

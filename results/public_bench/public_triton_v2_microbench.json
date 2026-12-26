@@ -1,0 +1,130 @@
+{
+  "gpu": "Tesla T4",
+  "numerical_parity": {
+    "has_triton": true,
+    "shape": {
+      "B": 4,
+      "H": 4,
+      "T": 128,
+      "D": 64,
+      "C": 32
+    },
+    "ieee_fp32": {
+      "overwrite_hazard": {
+        "fwd": 4.76837158203125e-07,
+        "dK": 9.5367431640625e-07,
+        "dW": 9.5367431640625e-07,
+        "dEta": 1.9073486328125e-06,
+        "dTau": 1.8588898456073366e-05
+      },
+      "episodic_rbf": {
+        "y": 7.748603820800781e-07,
+        "w_sum": 3.725290298461914e-09,
+        "dQ": 2.47955322265625e-05,
+        "dK": 2.288818359375e-05,
+        "dV": 9.5367431640625e-07,
+        "causal_dWa": 9.5367431640625e-06,
+        "dBeta": 1.0251998901367188e-05
+      },
+      "wy_state_scan": {
+        "U_out": 7.62939453125e-06,
+        "H_out": 4.76837158203125e-06,
+        "M_fin": 1.52587890625e-05,
+        "dU": 3.4332275390625e-05,
+        "dW": 9.1552734375e-05,
+        "dK": 0.0001068115234375,
+        "dDec": 0.0001220703125,
+        "dM0": 4.57763671875e-05
+      }
+    },
+    "tensor_core_fp16": {
+      "overwrite_hazard": {
+        "fwd": 0.0027391910552978516,
+        "dK": 0.0025391578674316406,
+        "dW": 0.003398895263671875,
+        "dEta": 0.0075283050537109375,
+        "dTau": 0.02285086177289486
+      },
+      "episodic_rbf": {
+        "y": 0.0016776323318481445,
+        "w_sum": 5.6140124797821045e-06,
+        "dQ": 0.027349472045898438,
+        "dK": 0.032395362854003906,
+        "dV": 0.0019532442092895508,
+        "causal_dWa": 0.014905929565429688,
+        "dBeta": 0.009180068969726562
+      },
+      "wy_state_scan": {
+        "U_out": 0.014565467834472656,
+        "H_out": 0.008673667907714844,
+        "M_fin": 0.022918701171875,
+        "dU": 0.06589794158935547,
+        "dW": 0.15312957763671875,
+        "dK": 0.16988182067871094,
+        "dDec": 0.297271728515625,
+        "dM0": 0.08363723754882812
+      }
+    }
+  },
+  "single_layer_B24_T512": {
+    "B": 24,
+    "T": 512,
+    "D": 256,
+    "H": 4,
+    "C": 32,
+    "tri_v1_eager": {
+      "ms_per_step": 65.33,
+      "peak_act_mib": 1027.1
+    },
+    "tri_v2_fused_tc": {
+      "ms_per_step": 39.12,
+      "peak_act_mib": 265.7
+    },
+    "tri_v2_no_scratch": {
+      "ms_per_step": 28.55,
+      "peak_act_mib": 204.4
+    }
+  },
+  "full_18m_train_B24_T512": {
+    "B": 24,
+    "T": 512,
+    "iters": 25,
+    "amp_dtype": "torch.float16",
+    "transformer_rope": {
+      "params_non_emb": 5140480,
+      "ms_per_step": 198.78,
+      "tok_per_s": 61817.8,
+      "peak_vram_mib": 8425.6
+    },
+    "transformer_swa": {
+      "params_non_emb": 5140480,
+      "ms_per_step": 206.92,
+      "tok_per_s": 59385.7,
+      "peak_vram_mib": 8427.8
+    },
+    "gdn_fla_hybrid": {
+      "params_non_emb": 5155672,
+      "ms_per_step": 244.18,
+      "tok_per_s": 50324.2,
+      "peak_vram_mib": 8464.6
+    },
+    "tri_memory": {
+      "params_non_emb": 5149384,
+      "ms_per_step": 377.76,
+      "tok_per_s": 32528.4,
+      "peak_vram_mib": 10188.9
+    },
+    "tri_memory_v2": {
+      "params_non_emb": 5149396,
+      "ms_per_step": 307.96,
+      "tok_per_s": 39901.8,
+      "peak_vram_mib": 8840.5
+    },
+    "tri_memory_v2_no_scratch": {
+      "params_non_emb": 5143228,
+      "ms_per_step": 274.35,
+      "tok_per_s": 44789.9,
+      "peak_vram_mib": 8621.9
+    }
+  }
+}

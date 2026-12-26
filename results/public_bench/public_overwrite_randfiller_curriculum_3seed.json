@@ -1,0 +1,234 @@
+{
+  "config": {
+    "mode": "overwrite",
+    "models": "tri_memory_v2,tri_memory_v2@M=24",
+    "d_model": 128,
+    "n_layers": 4,
+    "n_heads": 4,
+    "window_size": 32,
+    "chunk_size": 32,
+    "epi_bank_size": 96,
+    "vocab_size": 1024,
+    "seq_len": 256,
+    "num_kv_pairs": 32,
+    "random_filler": true,
+    "extrap": "1024:48",
+    "steps": 3000,
+    "batch_size": 64,
+    "lr": 0.001,
+    "lr_sweep": "",
+    "sweep_steps": 1200,
+    "seeds": "42,123,777",
+    "eval_batches": 16,
+    "capacity_warmup_frac": 0.35,
+    "no_compile": true,
+    "no_bf16": false,
+    "device": "auto",
+    "out": "/content/audit_out/public_overwrite_randfiller_curriculum_3seed.json"
+  },
+  "chosen_lrs": {
+    "tri_memory_v2": 0.001,
+    "tri_memory_v2@M=24": 0.001
+  },
+  "lr_sweep": {},
+  "results": [
+    {
+      "arch": "tri_memory_v2",
+      "base_arch": "tri_memory_v2",
+      "mode": "overwrite",
+      "epi_bank_size": 96,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 42,
+      "steps": 3000,
+      "train_s": 339.3,
+      "metrics": {
+        "id_acc": 0.6993408203125,
+        "id_overwrite_acc": 0.72509765625,
+        "id_stale_err": 0.0518798828125,
+        "id_retain_acc": 0.673583984375,
+        "ext_T1024_kv48_acc": 0.4482421875,
+        "ext_T1024_kv48_overwrite_acc": 0.3304036458333333,
+        "ext_T1024_kv48_stale_err": 0.025716145833333332,
+        "ext_T1024_kv48_retain_acc": 0.5660807291666666
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=24",
+      "base_arch": "tri_memory_v2",
+      "mode": "overwrite",
+      "epi_bank_size": 24,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 42,
+      "steps": 3000,
+      "train_s": 330.4,
+      "metrics": {
+        "id_acc": 0.316162109375,
+        "id_overwrite_acc": 0.27392578125,
+        "id_stale_err": 0.04931640625,
+        "id_retain_acc": 0.3583984375,
+        "ext_T1024_kv48_acc": 0.2236328125,
+        "ext_T1024_kv48_overwrite_acc": 0.1484375,
+        "ext_T1024_kv48_stale_err": 0.0185546875,
+        "ext_T1024_kv48_retain_acc": 0.298828125
+      }
+    },
+    {
+      "arch": "tri_memory_v2",
+      "base_arch": "tri_memory_v2",
+      "mode": "overwrite",
+      "epi_bank_size": 96,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 123,
+      "steps": 3000,
+      "train_s": 331.8,
+      "metrics": {
+        "id_acc": 0.6141357421875,
+        "id_overwrite_acc": 0.6280517578125,
+        "id_stale_err": 0.1220703125,
+        "id_retain_acc": 0.6002197265625,
+        "ext_T1024_kv48_acc": 0.3780924479166667,
+        "ext_T1024_kv48_overwrite_acc": 0.23372395833333334,
+        "ext_T1024_kv48_stale_err": 0.13606770833333334,
+        "ext_T1024_kv48_retain_acc": 0.5224609375
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=24",
+      "base_arch": "tri_memory_v2",
+      "mode": "overwrite",
+      "epi_bank_size": 24,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 123,
+      "steps": 3000,
+      "train_s": 333.1,
+      "metrics": {
+        "id_acc": 0.18621826171875,
+        "id_overwrite_acc": 0.199951171875,
+        "id_stale_err": 0.065673828125,
+        "id_retain_acc": 0.1724853515625,
+        "ext_T1024_kv48_acc": 0.032552083333333336,
+        "ext_T1024_kv48_overwrite_acc": 0.041341145833333336,
+        "ext_T1024_kv48_stale_err": 0.011067708333333334,
+        "ext_T1024_kv48_retain_acc": 0.023763020833333332
+      }
+    },
+    {
+      "arch": "tri_memory_v2",
+      "base_arch": "tri_memory_v2",
+      "mode": "overwrite",
+      "epi_bank_size": 96,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 777,
+      "steps": 3000,
+      "train_s": 331.3,
+      "metrics": {
+        "id_acc": 0.62762451171875,
+        "id_overwrite_acc": 0.642578125,
+        "id_stale_err": 0.10986328125,
+        "id_retain_acc": 0.6126708984375,
+        "ext_T1024_kv48_acc": 0.38818359375,
+        "ext_T1024_kv48_overwrite_acc": 0.22102864583333334,
+        "ext_T1024_kv48_stale_err": 0.11328125,
+        "ext_T1024_kv48_retain_acc": 0.5553385416666666
+      }
+    },
+    {
+      "arch": "tri_memory_v2@M=24",
+      "base_arch": "tri_memory_v2",
+      "mode": "overwrite",
+      "epi_bank_size": 24,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "lr": 0.001,
+      "seed": 777,
+      "steps": 3000,
+      "train_s": 328.9,
+      "metrics": {
+        "id_acc": 0.3167724609375,
+        "id_overwrite_acc": 0.1966552734375,
+        "id_stale_err": 0.1162109375,
+        "id_retain_acc": 0.4368896484375,
+        "ext_T1024_kv48_acc": 0.17919921875,
+        "ext_T1024_kv48_overwrite_acc": 0.10481770833333333,
+        "ext_T1024_kv48_stale_err": 0.054361979166666664,
+        "ext_T1024_kv48_retain_acc": 0.2535807291666667
+      }
+    }
+  ],
+  "summary_by_arch": {
+    "tri_memory_v2": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.001,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "epi_bank_size": 96,
+      "mean": {
+        "id_acc": 0.64703369140625,
+        "id_overwrite_acc": 0.6652425130208334,
+        "id_stale_err": 0.0946044921875,
+        "id_retain_acc": 0.6288248697916666,
+        "ext_T1024_kv48_acc": 0.40483940972222227,
+        "ext_T1024_kv48_overwrite_acc": 0.26171875,
+        "ext_T1024_kv48_stale_err": 0.09168836805555557,
+        "ext_T1024_kv48_retain_acc": 0.5479600694444443
+      },
+      "std": {
+        "id_acc": 0.04579861926606615,
+        "id_overwrite_acc": 0.05234245374602304,
+        "id_stale_err": 0.037500627830336024,
+        "id_retain_acc": 0.03925928774160543,
+        "ext_T1024_kv48_acc": 0.03792503981774798,
+        "ext_T1024_kv48_overwrite_acc": 0.05982059784551681,
+        "ext_T1024_kv48_stale_err": 0.058258529414566315,
+        "ext_T1024_kv48_retain_acc": 0.02272670115770057
+      }
+    },
+    "tri_memory_v2@M=24": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "lr": 0.001,
+      "params_total": 979256,
+      "params_non_emb": 848184,
+      "epi_bank_size": 24,
+      "mean": {
+        "id_acc": 0.2730509440104167,
+        "id_overwrite_acc": 0.2235107421875,
+        "id_stale_err": 0.07706705729166667,
+        "id_retain_acc": 0.3225911458333333,
+        "ext_T1024_kv48_acc": 0.14512803819444445,
+        "ext_T1024_kv48_overwrite_acc": 0.09819878472222222,
+        "ext_T1024_kv48_stale_err": 0.027994791666666668,
+        "ext_T1024_kv48_retain_acc": 0.19205729166666666
+      },
+      "std": {
+        "id_acc": 0.07519992797690436,
+        "id_overwrite_acc": 0.04369179395930807,
+        "id_stale_err": 0.03487225015571041,
+        "id_retain_acc": 0.13579038866527735,
+        "ext_T1024_kv48_acc": 0.09999297611859147,
+        "ext_T1024_kv48_overwrite_acc": 0.05385410737608895,
+        "ext_T1024_kv48_stale_err": 0.02313947161790092,
+        "ext_T1024_kv48_retain_acc": 0.14749255202862652
+      }
+    }
+  }
+}
