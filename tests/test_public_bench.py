@@ -34,6 +34,7 @@ LOCAL_PUBLIC_ARCHS = (
     "tri_memory_no_epi",
     "tri_memory_wy",
     "tri_memory_v2",
+    "tri_memory_v2_no_scratch",
 )
 
 
@@ -115,6 +116,36 @@ def test_public_models_parallel_vs_streaming_exact_equivalence() -> None:
         assert diff_last < 1e-4, f"Streaming last-only mismatch in {arch}: diff={diff_last}"
 
 
+def test_tri_memory_v2_epi_write_thresh_streaming_parity() -> None:
+    """TriMemoryV2 parallel `forward()` must match streaming identically WITH active `epi_write_thresh=0.05`."""
+    torch.manual_seed(5)
+    x = torch.randint(1, 256, (2, 64))
+    cfg = PublicModelConfig(
+        vocab_size=256,
+        d_model=64,
+        n_layers=4,
+        n_heads=4,
+        window_size=32,
+        chunk_size=16,
+        epi_bank_size=128,
+        epi_write_thresh=0.05,
+    )
+    for arch in ("tri_memory_v2", "tri_memory_v2_no_scratch"):
+        m = build_public_model(arch, cfg)
+        # Shift write_proj bias to -3.0 so ~half the tokens fall strictly below 0.05 and ~half above 0.05
+        with torch.no_grad():
+            for blk in m.blocks:
+                if hasattr(blk.mixer, "write_proj"):
+                    blk.mixer.write_proj.bias.fill_(-3.0)
+                    blk.mixer.write_proj.weight.mul_(20.0)
+        m.eval()
+        with torch.no_grad():
+            y_par = m(x)
+            y_str = m.forward_streaming(x)
+        diff = float((y_par - y_str).abs().max())
+        assert diff < 1e-4, f"epi_write_thresh=0.05 streaming parity failure in {arch}: diff={diff}"
+
+
 def test_public_models_parameter_parity_and_finite_grads() -> None:
     """All 1-mixer-per-block models must match non-embedding params within <4% and produce clean finite grads."""
     cfg_real = PublicModelConfig(vocab_size=50304, d_model=384, n_layers=6, n_heads=6)
@@ -135,7 +166,7 @@ def test_public_models_parameter_parity_and_finite_grads() -> None:
 
 
 def test_tri_memory_v2_capacity_dropout_causality_and_no_dead_params() -> None:
-    """Verify TriMemoryV2 maintains strict causality, finite grads, and ZERO dead parameters."""
+    """Verify TriMemoryV2 maintains strict causality, detached STE tau, capacity curriculum, and ZERO dead parameters."""
     torch.manual_seed(11)
     T, t_cut = 64, 33
     x1 = torch.randint(1, 256, (2, T))
@@ -173,16 +204,139 @@ def test_tri_memory_v2_capacity_dropout_causality_and_no_dead_params() -> None:
     assert float(tri.write_proj.weight.grad.abs().sum()) > 0.0
     assert float(tri.decay_proj.weight.grad.abs().sum()) > 0.0
     assert float(tri.beta_proj.weight.grad.abs().sum()) > 0.0
+    assert float(tri.epi_ow_thresh_logit.grad.abs().sum()) > 0.0
 
-    # Regression check: mixed k_bh where one head has k==T (full) and another has k=3 (tight)
-    w_test = (torch.rand(1, 2, 2, 16) + 0.1).requires_grad_(True)
-    k_mixed = torch.tensor([[16, 3]], dtype=torch.long)
-    mask_mixed = tri._apply_ste_topk_capacity(w_test, k_mixed)
+    # Regression check 1: mixed k_bh where one head has k==T (full) and another has k=3 (tight)
+    # AND detached tau check: ALL T elements in the tight head must have strictly positive gradient
+    # (an un-detached tau would dump -0.5 * sum_j onto boundary indices k-1 and k, flipping them negative!)
+    w_vals = torch.linspace(0.1, 1.0, 16).view(1, 1, 1, 16).repeat(1, 2, 2, 1).clone().requires_grad_(True)
+    k_mixed = torch.tensor([[16, 4]], dtype=torch.long)
+    mask_mixed = tri._apply_ste_topk_capacity(w_vals, k_mixed)
     assert int((mask_mixed[0, 0, 1] > 0.5).sum()) == 16
-    assert int((mask_mixed[0, 1, 1] > 0.5).sum()) == 3
+    assert int((mask_mixed[0, 1, 1] > 0.5).sum()) == 4
     mask_mixed.sum().backward()
-    assert float(w_test.grad[0, 1].abs().sum()) > 0.0
-    assert float(w_test.grad[0, 0].abs().sum()) == 0.0
+    assert float(w_vals.grad[0, 0].abs().sum()) == 0.0
+    assert bool((w_vals.grad[0, 1] > 0.0).all()), f"Boundary STE tau leaked negative grad: {w_vals.grad[0, 1, 0]}"
+
+    # Regression check 2: set_capacity_scale(0.0) disables capacity dropout in train() mode
+    m.set_capacity_scale(0.0)
+    m.train()
+    y_train_s0_a = m(x1)
+    y_train_s0_b = m(x1)
+    assert float((y_train_s0_a - y_train_s0_b).detach().abs().max()) < 1e-6, "cap_scale=0.0 should be deterministic"
+    m.set_capacity_scale(1.0)
+
+
+def test_triton_ops_reference_and_wy_scan_parity() -> None:
+    """Verify triton_ops reference/wrapper math (including per-head dTau_ow and WY scan vs _wy_chunkwise)."""
+    from ruleshift.public_bench.models import TriMemoryV2Layer
+    from ruleshift.public_bench.triton_ops import (
+        fused_episodic_rbf_attn,
+        fused_overwrite_hazard,
+        fused_wy_state_scan,
+        ref_episodic_rbf_attn,
+        ref_overwrite_hazard,
+    )
+    from ruleshift.stream.models import GatedDeltaNetFastLayer
+
+    torch.manual_seed(17)
+    B, H, T, D, C = 2, 4, 64, 16, 16
+    N_c = T // C
+    q = F.normalize(torch.randn(B, H, T, D), p=2, dim=-1).requires_grad_(True)
+    k = F.normalize(torch.randn(B, H, T, D), p=2, dim=-1)
+    # Repeat chunk 0 keys in chunk 2 so overwrite hazard > 0 cleanly
+    k = k.clone()
+    k[:, :, 32:40] = k[:, :, 0:8]
+    k.requires_grad_(True)
+    v = torch.randn(B, H, T, D, requires_grad=True)
+    w = torch.sigmoid(torch.randn(B, H, T)).requires_grad_(True)
+    eta_ow = torch.full((1, H, 1, 1), 0.7, requires_grad=True)
+    tau_ow = torch.tensor([0.55, 0.65, 0.72, 0.80]).view(1, H, 1, 1).requires_grad_(True)
+    epi_beta = torch.full((1, H, 1, 1), 10.0, requires_grad=True)
+
+    # 1. Overwrite hazard parity + finite-difference gradient check on tau_ow
+    haz_f = fused_overwrite_hazard(k, w, eta_ow, tau_ow, C)
+    haz_r = ref_overwrite_hazard(k, w, eta_ow, tau_ow, C)
+    assert float((haz_f - haz_r).detach().abs().max()) < 1e-6
+
+    go = torch.randn_like(haz_f)
+    (haz_f * go).sum().backward()
+    dtau_auto = tau_ow.grad.detach().clone()
+    assert float(dtau_auto.abs().sum()) > 0.0
+    eps = 1e-4
+    with torch.no_grad():
+        for h in range(H):
+            tp = tau_ow.detach().clone()
+            tm = tau_ow.detach().clone()
+            tp[0, h, 0, 0] += eps
+            tm[0, h, 0, 0] -= eps
+            fd = float(((ref_overwrite_hazard(k.detach(), w.detach(), eta_ow.detach(), tp, C)
+                        - ref_overwrite_hazard(k.detach(), w.detach(), eta_ow.detach(), tm, C)) * go).sum()) / (2 * eps)
+            assert abs(fd - float(dtau_auto[0, h, 0, 0])) < 1e-2, f"dTau_ow mismatch head {h}: {fd} vs {dtau_auto[0, h, 0, 0]}"
+
+    # 2. Episodic RBF wrapper parity
+    chunk_id = torch.arange(T) // C
+    causal = (torch.arange(N_c)[:, None] > chunk_id[None, :]).float()
+    wa = (w.detach()[:, :, None, :] * causal[None, None, :, :]).requires_grad_(True)
+    yf, wsf = fused_episodic_rbf_attn(q, k.detach().requires_grad_(True), v, wa, epi_beta, C)
+    yr, wsr = ref_episodic_rbf_attn(q, k.detach().requires_grad_(True), v, wa, epi_beta, C)
+    assert float((yf - yr).detach().abs().max()) < 1e-5
+    assert float((wsf - wsr).detach().abs().max()) < 1e-5
+
+    # 3. Fused WY chunkwise scan exact forward + backward parity against GatedDeltaNetFastLayer._wy_chunkwise
+    q_c = F.normalize(torch.randn(B, H, N_c, C, D), p=2, dim=-1)
+    k_c = F.normalize(torch.randn(B, H, N_c, C, D), p=2, dim=-1)
+    v_c = torch.randn(B, H, N_c, C, D)
+    log_a = F.logsigmoid(torch.randn(B, H, N_c, C))
+    beta = 1.5 * torch.sigmoid(torch.randn(B, H, N_c, C))
+    M0 = torch.randn(B, H, D, D) * 0.1
+
+    t_ref = [t.clone().requires_grad_(True) for t in (q_c, k_c, v_c, log_a, beta, M0)]
+    t_fus = [t.clone().requires_grad_(True) for t in (q_c, k_c, v_c, log_a, beta, M0)]
+    y_ref, m_ref = GatedDeltaNetFastLayer._wy_chunkwise(*t_ref)
+    y_fus, m_fus = TriMemoryV2Layer._wy_chunkwise_fused(*t_fus)
+    assert float((y_ref - y_fus).detach().abs().max()) < 1e-5
+    assert float((m_ref - m_fus).detach().abs().max()) < 1e-5
+
+    gy = torch.randn_like(y_ref)
+    gm = torch.randn_like(m_ref)
+    ((y_ref * gy).sum() + (m_ref * gm).sum()).backward()
+    ((y_fus * gy).sum() + (m_fus * gm).sum()).backward()
+    for name, a, b_t in zip(("q", "k", "v", "log_a", "beta", "M0"), t_ref, t_fus):
+        err = float((a.grad - b_t.grad).abs().max())
+        assert err < 1e-4, f"WY scan grad mismatch on {name}: {err}"
+
+    # Verify fused_wy_state_scan standalone call returns expected shapes
+    u_o, h_o, mf = fused_wy_state_scan(v_c, k_c, k_c, torch.full((B, H, N_c), 0.9), M0)
+    assert u_o.shape == (B, H, N_c, C, D) and h_o.shape == (B, H, N_c, D, D) and mf.shape == (B, H, D, D)
+
+
+def test_static_kv_cache_exact_parity() -> None:
+    """Verify StaticKVCache matches tuple cache and parallel forward identically on RoPE & NoPE attention."""
+    from ruleshift.stream.models import GatedCausalAttention, StaticKVCache
+
+    torch.manual_seed(23)
+    B, T, D, H, C = 2, 64, 64, 4, 16
+    x = torch.randn(B, T, D)
+    for use_rope in (True, False):
+        attn = GatedCausalAttention(D, H, window_size=None, use_rope=use_rope)
+        attn.eval()
+        with torch.no_grad():
+            y_par, _ = attn(x)
+            static_cache = StaticKVCache.allocate(B, H, T, D // H, device=x.device, dtype=x.dtype)
+            tuple_cache = None
+            ys_static, ys_tuple = [], []
+            for s in range(0, T, C):
+                xc = x[:, s : s + C]
+                o_s, static_cache = attn(xc, kv_cache=static_cache, use_cache=True)
+                o_t, tuple_cache = attn(xc, kv_cache=tuple_cache, use_cache=True)
+                ys_static.append(o_s)
+                ys_tuple.append(o_t)
+            y_st = torch.cat(ys_static, dim=1)
+            y_tp = torch.cat(ys_tuple, dim=1)
+        assert static_cache.pos == T
+        assert float((y_par - y_st).abs().max()) < 1e-5
+        assert float((y_st - y_tp).abs().max()) < 1e-6
 
 
 def test_tri_memory_v2_eviction_consolidation_recovers_alive_and_blocks_stale() -> None:

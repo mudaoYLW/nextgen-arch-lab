@@ -129,6 +129,7 @@ def train_and_eval_mqar_arm(
     device: torch.device,
     use_bf16: bool,
     use_compile: bool,
+    capacity_warmup_frac: float = 0.0,
 ) -> dict:
     # Support optional "@M=32" and "@cons" suffixes on arch name for capacity & optional consolidation ablations
     arch = arch_spec
@@ -179,6 +180,9 @@ def train_and_eval_mqar_arm(
         betas=(0.9, 0.95),
     )
     warmup = max(50, steps // 10)
+    cap_frac = max(0.0, min(0.95, float(capacity_warmup_frac)))
+    cap_hold_end = int(round(cap_frac * steps))
+    cap_ramp_end = int(round(min(1.0, cap_frac + 0.20) * steps))
     amp_dtype = _select_amp_dtype(device, use_bf16)
     amp_on = amp_dtype != torch.float32
     scaler = torch.amp.GradScaler("cuda", enabled=(amp_dtype == torch.float16))
@@ -198,6 +202,17 @@ def train_and_eval_mqar_arm(
             mult = 0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * prog))
         for pg in opt.param_groups:
             pg["lr"] = lr * mult
+
+        if cap_frac > 0.0:
+            if step <= cap_hold_end:
+                cap_scale = 0.0
+            elif step < cap_ramp_end:
+                cap_scale = float(step - cap_hold_end) / float(max(1, cap_ramp_end - cap_hold_end))
+            else:
+                cap_scale = 1.0
+            model.set_capacity_scale(cap_scale)
+        else:
+            cap_scale = 1.0
 
         if mode == "mqar":
             b = generate_mqar_batch(
@@ -246,15 +261,18 @@ def train_and_eval_mqar_arm(
             if device.type == "cuda":
                 torch.cuda.synchronize()
             dt = time.perf_counter() - t0
+            cap_tag = f" | cap={cap_scale:.2f}" if cap_frac > 0.0 else ""
             print(
                 f"  [{arch_spec:<20} {mode} s={seed} lr={lr:.0e}] step {step:5d}/{steps} "
-                f"| loss={ema_loss:.3f} | train_acc={ema_acc*100:5.1f}% | {dt:5.1f}s",
+                f"| loss={ema_loss:.3f} | train_acc={ema_acc*100:5.1f}%{cap_tag} | {dt:5.1f}s",
                 flush=True,
             )
 
     if device.type == "cuda":
         torch.cuda.synchronize()
     train_s = time.perf_counter() - t0
+    if cap_frac > 0.0:
+        model.set_capacity_scale(1.0)
 
     if use_compile and device.type == "cuda" and not arch.startswith("gdn_fla"):
         for i in range(len(model.blocks)):
@@ -360,6 +378,12 @@ def main() -> None:
     ap.add_argument("--sweep-steps", type=int, default=1200)
     ap.add_argument("--seeds", default="42,123,777")
     ap.add_argument("--eval-batches", type=int, default=16)
+    ap.add_argument(
+        "--capacity-warmup-frac",
+        type=float,
+        default=0.0,
+        help="Optional fraction of steps to hold V2 capacity dropout at 0 before ramping 0->1 over +20% steps",
+    )
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--no-bf16", action="store_true")
     ap.add_argument("--device", default="auto")
@@ -416,6 +440,7 @@ def main() -> None:
                     device=device,
                     use_bf16=(not args.no_bf16),
                     use_compile=(not args.no_compile),
+                    capacity_warmup_frac=args.capacity_warmup_frac,
                 )
                 acc = r["metrics"]["id_acc"]
                 sweep_log[m][f"{cl:.0e}"] = round(acc, 4)
@@ -426,7 +451,8 @@ def main() -> None:
 
     print(
         f"\n=== PUBLIC {args.mode.upper()} BENCHMARK | d={args.d_model} L={args.n_layers} H={args.n_heads} "
-        f"| V={args.vocab_size} T={args.seq_len} kv={args.num_kv_pairs} filler={args.random_filler} | seeds={seeds} ===",
+        f"| V={args.vocab_size} T={args.seq_len} kv={args.num_kv_pairs} filler={args.random_filler} "
+        f"| cap_warmup={args.capacity_warmup_frac} | seeds={seeds} ===",
         flush=True,
     )
     results: list[dict] = []
@@ -457,6 +483,7 @@ def main() -> None:
                     device=device,
                     use_bf16=(not args.no_bf16),
                     use_compile=(not args.no_compile),
+                    capacity_warmup_frac=args.capacity_warmup_frac,
                 )
             )
             payload = {

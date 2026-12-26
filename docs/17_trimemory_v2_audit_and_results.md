@@ -17,7 +17,7 @@
 | 2 | 缺少赢家本体的受控消融（`tri_memory_no_epi`）与赢家本体的淘汰压力边界（`tri_memory@M=32 / @M=24`） | **属实** | 新增 `tri_memory_no_epi`（`enable_episodic=False`），并在 MQAR 与 Overwrite 均直接实测 `tri_memory@M=32 / @M=24` |
 | 3 | Phase 2 的 MQAR / Overwrite 原始 JSON 中 `random_filler` 均为 `false`，保留了 `0`-token 写门控捷径 | **属实** | 新增完整的 3 种子 **`random_filler=True`** MQAR 与 Overwrite 考场（100% 干扰符均从同一共享词表 `V=1024` 均匀采样） |
 | 4 | WikiText-103 `PPL@512` 用了 `streaming=False`（未施加 `M=256` 限制），`9.83M` tokens 严重欠训练（`SWA < RoPE`）；Passkey `250` 步欠拟合且仅单一固定字面模板 | **属实** | `run_public_text_lm.py` 将 `val_ppl_512` 改为严格 **`streaming=True`**；预训练扩大 `3×` 至 **`29.5M` tokens**（`steps=2400`），Passkey SFT 增至 **`600` 步**并启用 **`--multi-template-passkey`**（4 训练模板 + 2 训练期从未见过的留出模板） |
-| 5 | `GatedCausalAttention` 流式 `torch.cat` 将 `RoPE` 峰值显存虚增近 `1.8×`，且 `TriMemory` 并行训练仍为 $O(T^2)$ FLOPs | **属实** | 编写 Flash 式无原子写 Triton 算子 [`triton_ops.py`](../src/ruleshift/public_bench/triton_ops.py) 将 System 3 激活显存压至 $O(T \cdot N_c)$（实测 `7.40×` 减显存、`1.67×` 提速），并明确披露训练 FLOPs 仍为 $O(T^2)$ 及 `RoPE` 静态 KV 理论值 |
+| 5 | `GatedCausalAttention` 流式 `torch.cat` 将 `RoPE` 峰值显存虚增近 `1.8×`，且 `TriMemory` 并行训练仍为 $O(T^2)$ FLOPs | **属实** | 编写 Flash 式无原子写 Triton 算子 [`triton_ops.py`](../src/ruleshift/public_bench/triton_ops.py)（本轮实验接入了 `fused_episodic_rbf_attn`；`fused_overwrite_hazard` 与 `StaticKVCache` 于后续审计闭环提交中完成接线与实测），并明确披露训练 FLOPs 仍为 $O(T^2)$ 及 `RoPE` 静态 KV 理论值 |
 | 6 | `docs/16` 命题 1 将单头秩-32 上界错套到 4 头模型（已被 `gdn_fla s=777` `73.0% / 55.0%` 证伪）；§4.4 `cons_logit` 仅在 `@torch.no_grad()` 流式推理出现，为训练期零梯度死参数 | **属实** | 修正 `docs/16` 理论表述；删除 `cons_logit`（单测断言全参数零死梯度）；将硬编码 `0.72` 改为每头可学习 `tau_ow ∈ (0.35, 0.90)`；默认关闭流式二次写入（`evict_consolidate=False`），仅保留无参数 `@cons` 作为独立消融；并修复 `_apply_ste_topk_capacity` 在 `epi_bank_size ≥ T` 时的 `k_min >= T` 边界判断 |
 | 7 | `tests/sts2/conftest.py` 调用 `find_spec("ppo.e2e")` 在无 `ppo` 包的外部克隆中抛 `ModuleNotFoundError`，破坏 `uv run pytest -q` | **属实** | 封装 `_has_module()` 捕获 `(ModuleNotFoundError, ValueError)`，全仓 `56 passed` 零报错 |
 
@@ -25,15 +25,17 @@
 
 ## 二、Triton 融合算子微基准与数值等价性（Tesla T4）
 
-[`src/ruleshift/public_bench/triton_ops.py`](../src/ruleshift/public_bench/triton_ops.py) 实现了与 FlashAttention 同构的分块在线归一化（前向）和无原子写双扫描反向（`_epi_rbf_bwd_q_kernel` + `_epi_rbf_bwd_kv_kernel`），彻底避免实例化 `[B, H, T, T]` fp32 注意力矩阵：
+> **勘误备注（2026-12-26 第三轮审计核实）**：在提交 `b18c1df`（本报告所有 6 份 Phase 3 JSON 所跑版本）中，`TriMemoryV2Layer.forward()` 仅接入了 `fused_episodic_rbf_attn`，而 `fused_overwrite_hazard` 尚未适配每头可学习 `tau_ow` 且未接线（因此 Phase 3 实跑的 `ow_tok` 仍通过 eager PyTorch 实例化了 `[B, H, T, T]`）。该问题已在后续审计闭环提交中彻底修复（接入每头可学习 `tau_ow` 的 `fused_overwrite_hazard` + Tensor Core + 融合 `fused_wy_state_scan` 并补齐单测与端到端实测，详见最新实验报告）。
 
-- **数值精度（vs PyTorch eager fp32 参考，`B=4, H=4, T=128, D=64, C=32`）**：
-  - `fused_overwrite_hazard` 前向/反向（`dK / dW / dEta`）：**逐比特 `0.0` 最大误差**；
+以下为 `b18c1df` 当时针对独立算子（`fused_episodic_rbf_attn` / 硬编码 `0.72` 版 `fused_overwrite_hazard`）的单算子数值检验记录：
+
+- **独立单算子数值精度（vs PyTorch eager fp32 参考，`B=4, H=4, T=128, D=64, C=32`）**：
+  - `fused_overwrite_hazard`（独立测，未接入 Phase 3 主干）前向/反向（`dK / dW / dEta`）：**逐比特 `0.0` 最大误差**；
   - `fused_episodic_rbf_attn` 前向（`y / w_sum`）：`2.98e-7 / 1.91e-6`；反向（`dQ / dK / dV / causal dWa / dBeta`）：`3.3e-6 / 9.5e-6 / 9.5e-7 / 5.7e-6 / 6.1e-5`。
-- **单层前向 + 反向微基准（`B=24, H=4, T=512, D=64, C=32`，Tesla T4）**：
+- **独立 System 3 注意力前向 + 反向微基准（`B=24, H=4, T=512, D=64, C=32`，Tesla T4）**：
   - PyTorch eager：`32.40 ms` | `704.5 MiB`
-  - Triton 融合算子：**`19.40 ms`（`1.67×` 提速）** | **`95.3 MiB`（`7.40×` 激活显存削减）**
-- **诚实说明**：该算子把 System 3 的显存从 $O(T^2)$ 降至 $O(T \cdot N_c)$，但算法级 FLOPs 仍为 $O(T^2)$（chunk 因果稀疏跳块可跳过零权块）；且受 System 2 纯 PyTorch WY 块循环开销限制，完整 6 层 WikiText-103 预训练吞吐为 `28.5k tok/s`（慢于官方 `fla` 的 `gdn_fla_hybrid` `46.6k tok/s` 与 `transformer_rope` `56.9k tok/s`）。
+  - Triton 融合算子：**`19.40 ms`（`1.67×` 提速）** | **`95.3 MiB`（`7.40×` 独立注意力显存削减）**
+- **诚实说明**：算法级 FLOPs 仍为 $O(T^2)$；在 `b18c1df` 版本中，受 eager `ow_tok` 与 System 2 纯 PyTorch WY 块循环限制，完整 6 层 WikiText-103 预训练吞吐为 `28.5k tok/s`（慢于官方 `fla` 的 `gdn_fla_hybrid` `46.6k tok/s` 与 `transformer_rope` `56.9k tok/s`）。
 
 ---
 
@@ -46,7 +48,6 @@
 | `gdn_fla` *(修复 `0.02` 初始化，扫参选 `3e-3`)* | `3e-3` | — | `22.8 ± 39.2%` | `13.6 ± 23.2%` | `8.5 ± 14.5%` |
 | `gdn_fla` *(修复 `0.02` 初始化，补跑 `1e-3`)* | `1e-3` | — | `0.1 ± 0.1%` | `0.2 ± 0.0%` | `0.1 ± 0.0%` |
 | `gdn_fla_hybrid` *(修复 `0.02` 初始化 + `1:1 SWA`)* | `1e-3` | — | `57.0 ± 41.0%` | `38.9 ± 35.4%` | `28.1 ± 27.7%` |
-| *参考：Phase 2 原 Kaiming 初始化 `gdn_fla` (`3e-3`)* | `3e-3` | — | *`87.2 ± 21.1%`* | *`59.4 ± 17.5%`* | *`48.2 ± 12.7%`* |
 | `tri_memory_no_epi` *(V1 去掉 System 3 精确消融)* | `1e-3` | `0` | `86.4 ± 1.6%` | `34.2 ± 24.2%` | `17.4 ± 23.8%` |
 | `tri_memory` *(V1 赢家本体)* | `3e-3` | `96` | `99.6 ± 0.6%` | **`99.4 ± 0.6%`** | `80.0 ± 0.6%` |
 | **`tri_memory@M=32`** *(V1 强制淘汰 `M < kv`)* | `3e-3` | `32` | **`57.7 ± 0.7%`** | **`41.0 ± 0.5%`** | **`31.1 ± 1.2%`** |
@@ -54,13 +55,15 @@
 | **`tri_memory_v2@M=32`** *(纯可微 V2，强制淘汰，无 `@cons`)* | `1e-3` | `32` | **`99.2 ± 1.0%`** | **`93.4 ± 2.3%`** | **`81.1 ± 4.3%`** |
 | `tri_memory_v2@M=32@cons` *(同权重 + 流式二次刷新消融)* | `1e-3` | `32` | `99.1 ± 0.8%` | `93.0 ± 2.9%` | `81.2 ± 4.5%` |
 
+*(注：经第三轮审计勘误，本表原列出的“Phase 2 原 Kaiming `gdn_fla (3e-3)` `87.2 / 59.4 / 48.2%`”系误记的错误数字，已移除。Phase 2 原始 [`public_mqar_gdn_fla_3e3_3seed.json`](../results/public_bench/public_mqar_gdn_fla_3e3_3seed.json) 实测为 `96.3 ± 3.7% (ID) | 50.0 ± 21.2% (4×) | 33.4 ± 19.5% (16×)`，且其配置为 `L=2, kv=16, steps=3000`，与本表 `L=4, kv=32, steps=2500` 不同，不可直接同行混比。)*
+
 ### 关键实证结论（A1）
 1. **预注册假设 H1 决定性成立**：
    - 在真实赢家本体上直接触发淘汰（`tri_memory@M=32`），准确率同样出现断崖式崩塌（`99.6% → 57.7%`、`99.4% → 41.0%`、`80.0% → 31.1%`），证实了 [`docs/16`](16_trimemory_theory_and_overflow_distillation.md) 的根因分析；
    - 纯可微 **`tri_memory_v2@M=32`**（零死参数、零推理期二次蒸馏）将淘汰边界提升 **`+41.5pp / +52.4pp / +50.0pp`**（`99.2% / 93.4% / 81.1%`），仅用 `1/3` 情景槽位（`M=32` vs `96`）就在 `16× (kv=64 = 2M)` 上小幅超过无约束 V1（`81.1%` vs `80.0%`）；无约束 `tri_memory_v2`（`M=96`）更是把 `16×` 进一步推至 **`92.0 ± 6.0%`**（`+12.0pp` vs V1）。
 2. **`tri_memory_no_epi` 因果定位**：去掉 System 3 后，V1 的块均值 Gershgorin System 2 在 `16×` 跌至 `17.4 ± 23.8%`，证明 V1 的长程回忆主要来自 System 3，而 V2 通过“逐 token 写门控 WY + `p_zero` 防梯度饿死”真正激活了 System 2。
 3. **外部审计对 `@cons` 的质疑被证伪式验证**：`tri_memory_v2@M=32@cons`（`93.0% / 81.2%`）与默认纯可微 `tri_memory_v2@M=32`（`93.4% / 81.1%`）在 3 种子上**统计无差异**（`s=42` `+1.8pp`、`s=123` `-0.7pp`），证实全部 `+50pp` 收益来自纯可微 V2 主体本身，流式二次刷新可彻底弃用。
-4. **关于 `gdn_fla` 初始化的诚实观察**：统一 `N(0, 0.02)` + `o_proj` 缩放在真实英文 WikiText-103 上彻底救活了 `gdn_fla_hybrid`（见第五节：`188.4 → 65.05`），但在短步数合成 MQAR 上反而因把 `fla` 内部的 `q/k/v/g` 线性投影压小了 `~4×` 而加剧了归纳头鞍点方差（`gdn_fla_hybrid` 单种子分别为 `96.0% / 14.3% / 60.8%`，均低于 Phase 2 原 Kaiming 初始化的 `gdn_fla` `87.2%`）。故表内同时列明两组结果供对照。
+4. **关于 `gdn_fla` 初始化与扫参的诚实观察**：统一 `N(0, 0.02)` + `o_proj` 缩放叠加仅 `600` 步 `{1e-3, 3e-3}` 扫参（未含 `1e-2`），在短步数合成 MQAR（`L=4, kv=32`）上将 `fla` 内部的 `q/k/v/g` 线性投影压小了 `~4×` 并放大了归纳头鞍点方差（`gdn_fla_hybrid` 单种子分别为 `96.0% / 14.3% / 60.8%`，`gdn_fla` 在 `3e-3` 仅 `22.8 ± 39.2%`），故合成 MQAR 上 `gdn_fla*` 的退化不代表官方 `fla` 的上限。
 
 ---
 
@@ -83,7 +86,7 @@
 
 - **外部审计 #3 的担忧被直接证实**：在零 `0`-filler 捷径下，V1（`tri_memory`）训练期因无 `M` 约束，`write_proj` 把大量随机同词表干扰符写入 96 槽位，导致 `4×` 从 `99.4%` 暴跌至 `46.3%`（**反不如 `transformer_rope` `60.3%`**），`16×` 暴跌至 `18.9%`；`tri_memory@M=32` 更跌至 `47.8% / 17.1% / 6.8%`。
 - **V2 在零捷径下依然建立显著净优势**：训练期可微 STE Top-K 压迫迫使 `write_proj` 借助前序 SWA 层学出**基于上下文结构的写入稀疏性**——`tri_memory_v2` 在 `4×` 达 **`86.6 ± 2.7%`**（`+40.3pp` vs V1、`+26.3pp` vs RoPE），`16×` 达 **`43.6 ± 2.8%`**（`+24.7pp` vs V1、`+31.1pp` vs RoPE）；即便是 `M=32` 强制淘汰的 `tri_memory_v2@M=32`（`67.2% / 36.3%`）也全面领先无约束 V1（`46.3% / 18.9%`）和全注意力 RoPE（`60.3% / 12.5%`）。
-- **诚实边界**：当 `T=2048` 混入约 `1,920` 个同词表随机干扰符时，即使 V2 也会从 `random_filler=False` 的 `92.0%` 衰减至 `43.6%`，表明纯局部上下文过滤在极低信噪比下仍有误写泄漏。
+- **诚实边界**：当 `T=2048` 混入约 `1,920` 个同词表随机干扰符时，即使 V2 也会从 `random_filler=False` 的 `92.0%` 衰减至 `43.6%`，且标准 MQAR 仍将全部 KV 排列在序列前缀 `[0..2*kv-1]`（存在前缀位置边界特征），表明纯局部上下文过滤在极低信噪比与非前缀随机插入下仍有误写泄漏。
 
 ### 4.2 实验 A3：`random_filler=True` Stateful Key-Overwrite（`T=256`, 3 种子 — **H2 未通过，诚实负结果**）
 
@@ -133,12 +136,12 @@
 
 ### 关键实证结论（B1）
 1. **彻底进入充分收敛的长程建模区**：`transformer_rope`（`60.64 / 56.43`）在 3/3 种子上稳定领先纯滑窗 `transformer_swa`（`65.69 / 60.36`）`-5.05 / -3.93` PPL，且分布内 Passkey 3/3 种子均达 `100.0 ± 0.0%`，证明本轮对照完全摆脱了 Phase 2 的欠训练缺陷。
-2. **修复初始化完全验证审计 #1，同时确立 `tri_memory_v2` 的真实英文净优势**：
-   - 修复初始化后，官方 `gdn_fla_hybrid` 从 Phase 2 的 `188.4` 恢复至 `65.05 ± 0.42 / 59.57 ± 0.71`（略优于 `SWA` `-0.64 / -0.79` PPL）；
-   - 在严格 `streaming=True`（有界 `M=256 < 512, 1024`）约束下，**`tri_memory_v2` 在全部 3 个种子上同时优于修复初始化后的 `gdn_fla_hybrid`（均值 `-2.16` @512、`-2.04` @1024）和 `transformer_swa`（`-2.80 / -2.83`）**，收窄了与全注意力 `transformer_rope` 超过一半的差距（仅差 `+2.25` @512、`+1.10` @1024，且在 `s=42` 和 `s=777` 的 `PPL@1024` 上以 `56.57 / 56.58` 略胜 `RoPE` `58.11 / 56.71`）。
+2. **同排布收敛对照确立 `tri_memory_v2` 相对 `gdn_fla_hybrid` 的真实英文净优势**：
+   - 经初始化修复 + 1:1 SWA 混合排布 + `3×` 预训练（`29.5M` tok；不可与 Phase 2 `9.83M` tok 纯 6 层 `gdn_fla` 的 `188.4` 直接归因对比），官方 `gdn_fla_hybrid` 稳定收敛至 `65.05 ± 0.42 / 59.57 ± 0.71`（略优于 `SWA` `-0.64 / -0.79` PPL）；
+   - 在严格 `streaming=True`（有界 `M=256 < 512, 1024`）约束下，**`tri_memory_v2` 在全部 3 个种子上同时优于同排布官方 `gdn_fla_hybrid`（均值 `-2.16` @512、`-2.04` @1024）和 `transformer_swa`（`-2.80 / -2.83`）**，收窄了与全注意力 `transformer_rope` 超过一半的差距（仅差 `+2.25` @512、`+1.10` @1024，且在 `s=42` 和 `s=777` 的 `PPL@1024` 上以 `56.57 / 56.58` 略胜 `RoPE` `58.11 / 56.71`）。*(注：本轮尚未在同一收敛配置下跑 `tri_memory_v2_no_scratch` 消融以剥离 System 2 与 System 3 各自贡献，该决定性消融已在下一轮闭环实验中补齐。)*
 3. **跨长度与跨未见措辞的真实检索泛化**：
    - `tri_memory_v2` 在 4 种见过模板上 3/3 种子跨 `512 → 4096`（`16× M`）全部录得 **`100.0 ± 0.0%`**（零失败种子，完全消除了 Phase 2 250 步 SFT 的相变方差），而全注意力 `RoPE` 在 `2048 / 4096` 跌至 `19.8% / 0.0%`，`gdn_fla_hybrid` 在 600 步内仍为 `0.0%`；
-   - 在 **2 种训练期从未见过的留出英文模板**上，`tri_memory_v2` 仍保持 **`93.8% → 89.1% → 72.9% → 70.8%`**（`s=777` 达 `100.0% → 96.9%`），而 `transformer_rope` 为 `83.3% → 38.5% → 4.2% → 0.0%`——直接排除了“只记单一字面触发短语”的作弊假说。
+   - 在 **2 种训练期从未见过的留出英文模板**上，`tri_memory_v2` 仍保持 **`93.8% → 89.1% → 72.9% → 70.8%`**（`s=777` 达 `100.0% → 96.9%`），而 `transformer_rope` 为 `83.3% → 38.5% → 4.2% → 0.0%`——排除了单一字面短语记忆假说，但需注意 6 种模板仍共享“5 个空格隔开单数字”的格式特征且 `2048/4096` 每种子评测 `32` 条序列。
 
 ---
 

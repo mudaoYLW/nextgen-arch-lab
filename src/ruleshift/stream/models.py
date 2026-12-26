@@ -103,6 +103,32 @@ class SwiGLU(nn.Module):
         return self.w_down(F.silu(g) * u)
 
 
+@dataclass
+class StaticKVCache:
+    """Pre-allocated static KV cache eliminating per-chunk `torch.cat` memory copies during streaming."""
+
+    k_buf: torch.Tensor  # [B, H, max_len, dh]
+    v_buf: torch.Tensor  # [B, H, max_len, dh]
+    pos: int = 0
+
+    @classmethod
+    def allocate(
+        cls,
+        batch_size: int,
+        n_heads: int,
+        max_len: int,
+        head_dim: int,
+        *,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> "StaticKVCache":
+        return cls(
+            k_buf=torch.empty((batch_size, n_heads, max_len, head_dim), dtype=dtype, device=device),
+            v_buf=torch.empty((batch_size, n_heads, max_len, head_dim), dtype=dtype, device=device),
+            pos=0,
+        )
+
+
 class GatedCausalAttention(nn.Module):
     """Pre-RMSNorm Attention: QK-Norm + optional RoPE + Sliding-Window/Full SDPA + G1 Sigmoid Output Gate."""
 
@@ -132,9 +158,9 @@ class GatedCausalAttention(nn.Module):
         self,
         x: torch.Tensor,
         *,
-        kv_cache: tuple[torch.Tensor, torch.Tensor, int] | None = None,
+        kv_cache: StaticKVCache | tuple[torch.Tensor, torch.Tensor, int] | None = None,
         use_cache: bool = False,
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor, int] | None]:
+    ) -> tuple[torch.Tensor, StaticKVCache | tuple[torch.Tensor, torch.Tensor, int] | None]:
         B, T, D = x.shape
         H, dh = self.n_heads, self.head_dim
         q, k, v, g = self.qkvg(x).chunk(4, dim=-1)
@@ -143,13 +169,39 @@ class GatedCausalAttention(nn.Module):
         v = v.view(B, T, H, dh).transpose(1, 2)
         g = g.view(B, T, H, dh).transpose(1, 2)
 
-        offset = 0 if kv_cache is None else kv_cache[2]
+        if isinstance(kv_cache, StaticKVCache):
+            offset = kv_cache.pos
+        elif kv_cache is not None:
+            offset = kv_cache[2]
+        else:
+            offset = 0
+
         if self.use_rope:
             cos, sin = _rope_cos_sin(T, dh, x.device, q.dtype, offset=offset, theta=self.rope_theta)
             q = _apply_rope(q, cos, sin)
             k = _apply_rope(k, cos, sin)
 
-        if kv_cache is not None:
+        if isinstance(kv_cache, StaticKVCache):
+            T_prev = kv_cache.pos
+            T_tot = T_prev + T
+            kv_cache.k_buf[:, :, T_prev:T_tot, :] = k.detach()
+            kv_cache.v_buf[:, :, T_prev:T_tot, :] = v.detach()
+            kv_cache.pos = T_tot
+            k_full = kv_cache.k_buf[:, :, :T_tot, :]
+            v_full = kv_cache.v_buf[:, :, :T_tot, :]
+            if k_full.dtype != q.dtype:
+                k_full = k_full.to(q.dtype)
+                v_full = v_full.to(q.dtype)
+            if T_prev == 0 and self.window_size is None:
+                out = F.scaled_dot_product_attention(q, k_full, v_full, is_causal=True)
+            else:
+                q_pos = torch.arange(T_prev, T_tot, device=x.device).unsqueeze(1)
+                k_pos = torch.arange(0, T_tot, device=x.device).unsqueeze(0)
+                diff = q_pos - k_pos
+                attn_mask = ((diff >= 0) & (diff < self.window_size)) if self.window_size is not None else (diff >= 0)
+                out = F.scaled_dot_product_attention(q, k_full, v_full, attn_mask=attn_mask)
+            new_cache: StaticKVCache | tuple[torch.Tensor, torch.Tensor, int] | None = kv_cache if use_cache else None
+        elif kv_cache is not None:
             prev_k, prev_v, _ = kv_cache
             k_full = torch.cat([prev_k, k], dim=2)
             v_full = torch.cat([prev_v, v], dim=2)
@@ -163,6 +215,14 @@ class GatedCausalAttention(nn.Module):
             else:
                 attn_mask = diff >= 0
             out = F.scaled_dot_product_attention(q, k_full, v_full, attn_mask=attn_mask)
+            if use_cache:
+                if self.window_size is not None:
+                    keep = max(0, self.window_size - 1)
+                    new_cache = (k_full[:, :, -keep:, :].detach(), v_full[:, :, -keep:, :].detach(), offset + T)
+                else:
+                    new_cache = (k_full.detach(), v_full.detach(), offset + T)
+            else:
+                new_cache = None
         else:
             k_full, v_full = k, v
             if self.window_size is not None and T > self.window_size:
@@ -172,15 +232,14 @@ class GatedCausalAttention(nn.Module):
                 out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
             else:
                 out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
-
-        if use_cache:
-            if self.window_size is not None:
-                keep = max(0, self.window_size - 1)
-                new_cache = (k_full[:, :, -keep:, :].detach(), v_full[:, :, -keep:, :].detach(), offset + T)
+            if use_cache:
+                if self.window_size is not None:
+                    keep = max(0, self.window_size - 1)
+                    new_cache = (k_full[:, :, -keep:, :].detach(), v_full[:, :, -keep:, :].detach(), offset + T)
+                else:
+                    new_cache = (k_full.detach(), v_full.detach(), offset + T)
             else:
-                new_cache = (k_full.detach(), v_full.detach(), offset + T)
-        else:
-            new_cache = None
+                new_cache = None
 
         out = out * torch.sigmoid(g)
         out = out.transpose(1, 2).contiguous().view(B, T, D)
