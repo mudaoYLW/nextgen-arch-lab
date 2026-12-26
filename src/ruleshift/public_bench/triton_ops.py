@@ -785,7 +785,7 @@ def fused_overwrite_hazard(
     tau_ow: torch.Tensor | None,
     chunk_size: int,
     *,
-    use_tensor_cores: bool = True,
+    use_tensor_cores: bool = False,
 ) -> torch.Tensor:
     """Fused Triton chunk-causal overwrite hazard with per-head `tau_ow` on CUDA (exact eager CPU fallback)."""
     _, H, T, D = k.shape
@@ -805,7 +805,7 @@ def fused_episodic_rbf_attn(
     epi_beta: torch.Tensor,
     chunk_size: int,
     *,
-    use_tensor_cores: bool = True,
+    use_tensor_cores: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Fused Flash-style Triton spherical RBF episodic attention on CUDA (exact eager CPU fallback)."""
     _, _, T, D = q.shape
@@ -822,7 +822,7 @@ def fused_wy_state_scan(
     decay_end: torch.Tensor,
     M0: torch.Tensor,
     *,
-    use_tensor_cores: bool = True,
+    use_tensor_cores: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Fused Triton chunk-recurrent WY state scan on CUDA (exact eager fallback on CPU or D > 64)."""
     _, _, _, C, D = U_wy.shape

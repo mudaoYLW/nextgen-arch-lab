@@ -68,14 +68,14 @@ def check_triton_numerical_parity(device: torch.device) -> dict:
         (hr * go).sum().backward()
         (hf * go).sum().backward()
         ow_err = {
-            "fwd": float((hr - hf).abs().max()),
+            "fwd": float((hr - hf).detach().abs().max()),
             "dK": float((kr.grad - kf.grad).abs().max()),
             "dW": float((wr.grad - wf.grad).abs().max()),
             "dEta": float((er.grad - ef.grad).abs().max()),
             "dTau": float((tr.grad - tf.grad).abs().max()),
         }
 
-        # 2. Episodic RBF attention
+        # 2. Episodic RBF attention (causal entries only for dWa; non-causal entries are multiplied by 0 upstream)
         chunk_id = torch.arange(T, device=device) // C
         causal = (torch.arange(N_c, device=device)[:, None] > chunk_id[None, :]).float()
         wa0 = w.detach()[:, :, None, :] * causal[None, None, :, :]
@@ -87,12 +87,12 @@ def check_triton_numerical_parity(device: torch.device) -> dict:
         ((yr * gy).sum() + (wsr * gws).sum()).backward()
         ((yf * gy).sum() + (wsf * gws).sum()).backward()
         epi_err = {
-            "y": float((yr - yf).abs().max()),
-            "w_sum": float((wsr - wsf).abs().max()),
+            "y": float((yr - yf).detach().abs().max()),
+            "w_sum": float((wsr - wsf).detach().abs().max()),
             "dQ": float((qr.grad - qf.grad).abs().max()),
             "dK": float((kr2.grad - kf2.grad).abs().max()),
             "dV": float((vr.grad - vf.grad).abs().max()),
-            "dWa": float((war.grad - waf.grad).abs().max()),
+            "causal_dWa": float(((war.grad - waf.grad) * causal[None, None, :, :]).abs().max()),
             "dBeta": float((br.grad - bf.grad).abs().max()),
         }
 
@@ -110,9 +110,9 @@ def check_triton_numerical_parity(device: torch.device) -> dict:
         ((uor * gu).sum() + (hor * gh).sum() + (mfr * gm).sum()).backward()
         ((uof * gu).sum() + (hof * gh).sum() + (mff * gm).sum()).backward()
         wy_err = {
-            "U_out": float((uor - uof).abs().max()),
-            "H_out": float((hor - hof).abs().max()),
-            "M_fin": float((mfr - mff).abs().max()),
+            "U_out": float((uor - uof).detach().abs().max()),
+            "H_out": float((hor - hof).detach().abs().max()),
+            "M_fin": float((mfr - mff).detach().abs().max()),
             "dU": float((ur.grad - uf.grad).abs().max()),
             "dW": float((wwr.grad - wwf.grad).abs().max()),
             "dK": float((ksr.grad - ksf.grad).abs().max()),
