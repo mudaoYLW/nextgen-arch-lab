@@ -2,6 +2,8 @@
 
 > **序列记忆与通用架构实验仓**：在严格控制变量、多随机种子与公认公开基准下，检验 **三元记忆序列层（`TriMemoryFastLayer`：局部窗口注意力 + 逐 Token 门控 Delta 状态 + 有界内容覆写情景 KV）** 与 **标准 Full-Attention Transformer（SDPA/RoPE/NoPE）**、**Sliding-Window Transformer**、**逐 Token Gated DeltaNet（含官方 `fla` 内核对照）** 的真实边界。
 >
+> **English Technical Note (v0.1.0):** For a concise, self-contained English summary of our $O(T \cdot M \cdot D)$ Triton episodic memory engine, 3-seed benchmarks, and explicit limitations, see [**`docs/TECHNICAL_REPORT_V0.1.md`**](docs/TECHNICAL_REPORT_V0.1.md).
+>
 > **必读声明**：在 2026-12-25 的全仓逐行代码与原始 JSON 审计后，我们识别出 Phase 1（`Domain 1–6`，`docs/01..14`）中存在多处基线不公平、评测混杂与单种子方差问题。所有已核实问题、代码行号与新的科研铁律均已完整公开于 [**`AUDIT_AND_RESET.md`**](AUDIT_AND_RESET.md)。
 
 ---
