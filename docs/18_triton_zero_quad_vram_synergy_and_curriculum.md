@@ -2,7 +2,7 @@
 
 > **日期**：2026-12-26  
 > **硬件**：Google Colab Tesla T4（16 GB, FP16 AMP），全部实验已完成且 GPU 已彻底释放（`Active assignments: 0`, `Usage rate: 0.00/hr`）。  
-> **原始数据**：[`results/public_bench/`](../results/public_bench/) 下 5 份新 3 种子/微基准 JSON（[`public_triton_v2_microbench.json`](../results/public_bench/public_triton_v2_microbench.json)、[`public_vram_speed_v2_static_kv_profile.json`](../results/public_bench/public_vram_speed_v2_static_kv_profile.json)、[`public_mqar_l4_rope_3e3_3seed.json`](../results/public_bench/public_mqar_l4_rope_3e3_3seed.json)、[`public_overwrite_randfiller_curriculum_3seed.json`](../results/public_bench/public_overwrite_randfiller_curriculum_3seed.json)、[`public_wikitext103_v2_ablation_3seed.json`](../results/public_bench/public_wikitext103_v2_ablation_3seed.json)）。本文每一处数字均直接由脚本从原始 JSON 提取，零记忆引用。
+> **原始数据**：[`results/public_bench/`](../results/public_bench/) 下 5 份新 3 种子/微基准 JSON（[`public_triton_v2_microbench.json`](../results/public_bench/public_triton_v2_microbench.json)、[`public_vram_speed_v2_static_kv_profile.json`](../results/public_bench/public_vram_speed_v2_static_kv_profile.json)、[`public_mqar_l4_rope_3e3_3seed.json`](../results/public_bench/public_mqar_l4_rope_3e3_3seed.json)、[`public_overwrite_randfiller_curriculum_3seed.json`](../results/public_bench/public_overwrite_randfiller_curriculum_3seed.json)、[`public_wikitext103_v2_ablation_3seed.json`](../results/public_bench/public_wikitext103_v2_ablation_3seed.json)）。全部主表与 3 种子实测指标均直接由脚本从原始 JSON 提取；§2.1 表格最右列单算子耗时、官方 `fla` 误差/耗时与 CUDA 流式等价校验来自同机 Tesla T4 诊断脚本日志（未单独落盘为 JSON）。
 
 ---
 
@@ -55,7 +55,7 @@
 
 ### 2.3 真实 `StaticKVCache` `T=512 → 32,768` 流式显存与吞吐剖面（`B=2, chunk=64`, Tesla T4）
 
-原始数据：[`public_vram_speed_v2_static_kv_profile.json`](../results/public_bench/public_vram_speed_v2_static_kv_profile.json)（已彻底消除 `transformer_rope` 此前每 64 步 `torch.cat` 的显存与拷贝虚增）：
+原始数据：[`public_vram_speed_v2_static_kv_profile.json`](../results/public_bench/public_vram_speed_v2_static_kv_profile.json)（已彻底消除 `transformer_rope` 此前每 64 步 `torch.cat` 的显存与拷贝虚增；注：`T ≥ 4K` 因传入 2D bool `attn_mask` 在 T4 触发 Math SDPA 回退，实测 `608.94 MiB` 包含约 `+214 MiB` 临时缓冲，静态 KV 本身理论值为 `384 MiB`，相对 `39.3 MiB` 仍具 `9.8×–15.5×` 真实显存差距）：
 
 | 架构 | `T=512` 峰值显存 / 吞吐 | `T=4,096` | `T=16,384` | **`T=32,768`** | 状态复杂度 |
 |---|---:|---:|---:|---:|---|
@@ -80,10 +80,10 @@
 | `transformer_swa` *($O(1)$, $W=64$)* | `55.0k tok/s` | `65.69 ± 0.51` | `60.36 ± 0.55` | `[66.06, 65.11, 65.90]` | `[60.25, 59.88, 60.96]` |
 | `gdn_fla_hybrid` *($O(1)$)* | `46.6k tok/s`* | `65.05 ± 0.42` | `59.57 ± 0.71` | `[64.60, 65.42, 65.12]` | `[58.75, 59.98, 59.98]` |
 | `tri_memory` *(V1, 3-sys, 无 STE Top-K)* | `31.3k tok/s` | `63.24 ± 0.32` | `57.45 ± 0.67` | `[62.88, 63.48, 63.36]` | `[56.68, 57.91, 57.77]` |
-| `tri_memory_v2` *(V2, 3-sys, `p_zero=0.25`)* | `28.5k → 39.9k`† | `62.89 ± 1.45` | `57.53 ± 1.65` | `[62.36, 64.53, 61.79]` | `[56.57, 59.44, 56.58]` |
+| `tri_memory_v2` *(Phase 3 版, 3-sys, `p_zero=0.25`)* | `28.5k → 39.9k`† | `62.89 ± 1.45` | `57.53 ± 1.65` | `[62.36, 64.53, 61.79]` | `[56.57, 59.44, 56.58]` |
 | **`tri_memory_v2_no_scratch`** *(**仅 `SWA + Sys3`**, 零 GDN)* | **`43.1k tok/s`** | **`61.73 ± 0.06`** | **`55.74 ± 0.29`** | **`[61.78, 61.73, 61.66]`** | **`[55.51, 55.64, 56.07]`** |
 
-*\*注：`gdn_fla_hybrid` 稳态缓存后 `46.6k tok/s`（含 `s=42` 首次编译为 `41.1k`）。†`tri_memory_v2` 在 Phase 3 实训为 `28.5k`，接入零 `[B,H,T,T]` + `fla` System 2 后实测稳态 `39.9k tok/s`。*
+*\*注：`gdn_fla_hybrid` 稳态缓存后 `46.6k tok/s`（含 `s=42` 首次编译为 `41.1k`）。†`tri_memory_v2` 的 WT103 成绩为 Phase 3（修复 `tau.detach()` 前）所跑，接入零 `[B,H,T,T]` + `fla` System 2 后 25 步微基准稳态吞吐为 `39.9k tok/s`。*
 
 ### 3.2 完整 6 架构多模板 Passkey 精确匹配率（4 见过模板 vs 2 未见新模板，3 种子）
 
@@ -99,11 +99,11 @@
 ### 3.3 奥卡姆剃刀式因果发现（本轮最重要科学结论）
 
 1. **在真实英文 WikiText-103 上，System 3 独自贡献了全部乃至超额的语言建模收益——不是三元协同**：
-   - 彻底移除 System 2（GDN）且设 `p_zero=0.0` 后，更简洁的二元模型 **`tri_memory_v2_no_scratch`（`SWA + 容量约束内容覆写情景 KV`）** 反而录得全场 $O(1)$ 模型最低的 **`Val PPL@512 = 61.73 ± 0.06`** 与 **`Val PPL@1024 = 55.74 ± 0.29`**：
+   - 彻底移除 System 2（GDN）且设 `p_zero=0.0` 后，更简洁的二元模型 **`tri_memory_v2_no_scratch`（`SWA + 容量约束内容覆写情景 KV`）** 录得全场 $O(1)$ 模型最低的 **`Val PPL@512 = 61.73 ± 0.06`** 与 **`Val PPL@1024 = 55.74 ± 0.29`**：
      - 3/3 种子大幅优于官方 `gdn_fla_hybrid`（**`-3.32` @512、`-3.83` @1024**）；
      - 3/3 种子大幅优于 V1 `tri_memory`（**`-1.51` @512、`-1.71` @1024**），证明训练期 STE Top-K 容量约束在自然语言 `M=256` 流式评估下确有实效；
-     - 3/3 种子优于完整版三元 `tri_memory_v2`（**`-1.16` @512、`-1.79` @1024**，且 `@512` 种子方差缩小 **`24×`**：`±1.45 → ±0.06`），说明在自然语言场景下 `p_zero=0.25` 强行关闭 System 3 喂梯度给 System 2 反而引入了优化噪声与额外开销；
-     - 在 `T=1024`（`2×` 预训练长度、`streaming=True, M=256`）上，仅凭 256 个内容覆写槽位的 **`tri_memory_v2_no_scratch`（`55.74 ± 0.29`）甚至在 3 种子均值上反超了 $O(T)$ 全注意力 `transformer_rope`（`56.43 ± 1.83`，`-0.69` PPL）**，同时实训吞吐达 **`43.1k tok/s`**（`gdn_fla_hybrid` 的 `92.5%`）、32K 流式吞吐达 **`10.54k tok/s`**（同时快于 `gdn_fla_hybrid` 与静态 KV `RoPE`）、显存低 **`15.5×`**。
+     - 3/3 种子优于 Phase 3 完整版三元 `tri_memory_v2`（`-1.16` @512、`-1.79` @1024，且 `@512` 种子方差从 `±1.45` 降至 `±0.06`；*跨版本诚实备注：Phase 3 的 `tri_memory_v2` 尚未在修复 `tau.detach()` 与 `epi_write_thresh=0.05` 后重跑，故这部分方差收敛由“去掉 System 2 / `p_zero`”与“`tau.detach()` 修复”共同贡献，不可全归因于前者*）；
+     - 在 `T=1024`（`2×` 预训练长度、`streaming=True, M=256`）上，仅凭 256 个内容覆写槽位的 **`tri_memory_v2_no_scratch`（`55.74 ± 0.29`）甚至在 3 种子均值上略胜 $O(T)$ 全注意力 `transformer_rope`（`56.43 ± 1.83`，`-0.69` PPL）**，同时实训吞吐达 **`43.1k tok/s`**（`gdn_fla_hybrid` 的 `92.5%`）、32K 流式吞吐达 **`10.54k tok/s`**（同时快于 `gdn_fla_hybrid` 与静态 KV `RoPE`）、显存低 **`9.8×–15.5×`**。
 2. **未见模板 Passkey 的诚实权衡**：V1 `tri_memory`（`75.0 ± 20.5%` @4096）与完整 V2（`70.8 ± 28.4%`）在未见模板上略高于 `tri_memory_v2_no_scratch`（`65.6 ± 19.5%`），但三者均在误差棒内重叠且远胜 `RoPE` / `gdn_fla_hybrid`（`0.0%`）。
 3. **清晰的两区架构相图**：
    - **稀疏显著长程区（`N_active ≤ M`，自然语言建模 & 长文本检索）**：**二元记忆（`SWA + 容量约束内容覆写情景 KV`）严格占优**——更简单、更快、PPL 更低、方差极小；
@@ -126,10 +126,10 @@
 | **`tri_memory_v2` *(本轮预热课程)*** | **`warmup=0.35`** | **`64.7 ± 4.6%`** | **`66.5 ± 5.2%`** | `9.5 ± 3.8%` | **`40.5 ± 3.8%`** | `9.2 ± 5.8%` | **`[44.8, 37.8, 38.8]`** |
 | **`tri_memory_v2@M=24` *(本轮预热课程)*** | **`warmup=0.35`** | **`27.3 ± 7.5%`** | **`22.4 ± 4.4%`** | `7.7 ± 3.5%` | **`14.5 ± 10.0%`** | `2.8 ± 2.3%` | `[22.4, 3.3, 17.9]` |
 
-- **机理归因被直接验证**：
-  - 仅加入线性容量预热，`tri_memory_v2` 的 `ID` 从 `46.5%` 跃升至 `64.7 ± 4.6%`（`+18.2pp`，旧值污染减半 `21.0% → 9.5%`），**`4× (T=1024, kv=48)` 更是直接翻倍至 `40.5 ± 3.8%`**（`+20.6pp` vs 静态 V2 `19.9%`、**`+18.8pp` vs V1 `21.7%`**、`8.6×` vs `RoPE 4.7%`，3/3 种子零失败）；
-  - 强淘汰边界 `tri_memory_v2@M=24` 从静态 V2 的彻底塌缩（`0.2% / 0.1%`）救活至 **`27.3 ± 7.5% (ID) / 14.5 ± 10.0% (4×)`**，在均值上同时超过 V1 `@M=24`（`18.1% / 5.7%`, `2.54×`）。
-- **诚实局限**：`@M=24` 在 `s=123` 上仍出现较晚相变（`4×` 仅 `3.3%`），且旧值污染（`9.2%`）仍高于 V1（`0.2%`），说明在极低信噪比 + 硬淘汰叠加场景下，课程预热已打开通道但尚未完全收敛至零方差。
+- **机理归因被直接验证，同时拆解诚实短板**：
+  - 仅加入线性容量预热，`tri_memory_v2` 的 `ID` 从 `46.5%` 跃升至 `64.7 ± 4.6%`（`+18.2pp`，旧值污染减半 `21.0% → 9.5%`），**`4× (T=1024, kv=48)` 直接翻倍至 `40.5 ± 3.8%`**（`+20.6pp` vs 静态 V2 `19.9%`、`+18.8pp` vs V1 `21.7%`、`8.6×` vs `RoPE 4.7%`，3/3 种子零失败）；
+  - **拆分 Retain vs Overwrite 诚实观察**：`4×` 的 `40.5%` 主要来自未覆写键保留率的大幅提升（`Retain = 54.8 ± 2.3%` vs V1 `19.3%`，`+35.5pp`），而被覆写键准确率提升温和（`Overwrite = 26.2 ± 6.0%` vs V1 `24.0%`，`+2.2pp`）且 `4× Stale Err = 9.2%` 仍高于 V1（`0.2%`）；
+  - 强淘汰边界 `tri_memory_v2@M=24` 从静态 V2 的彻底塌缩（`0.2% / 0.1%`）救活至 **`27.3 ± 7.5% (ID) / 14.5 ± 10.0% (4×)`**，均值超过 V1 `@M=24`（`18.1% / 5.7%`, `2.54×`），但 `s=123` 仍出现较晚相变（`4×` 仅 `3.3%`）。
 
 ---
 

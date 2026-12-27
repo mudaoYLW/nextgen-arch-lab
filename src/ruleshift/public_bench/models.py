@@ -49,6 +49,7 @@ PUBLIC_ARCHS: tuple[str, ...] = (
     "tri_memory_wy",
     "tri_memory_v2",
     "tri_memory_v2_no_scratch",
+    "dual_memory_otm",
 )
 
 
@@ -75,10 +76,11 @@ class PublicModelConfig:
     rope_theta: float = 10000.0
     short_conv_k: int = 4
     tie_embeddings: bool = True
-    # TriMemory-V2 capacity-scheduled co-training defaults (evict_consolidate is an optional non-parametric ablation)
+    # TriMemory-V2 / DualMemory-OTM capacity-scheduled training defaults
     v2_p_zero: float = 0.25
     v2_p_tight: float = 0.35
     v2_evict_consolidate: bool = False
+    v3_noise_std: float = 0.05
 
     @property
     def head_dim(self) -> int:
@@ -844,6 +846,193 @@ class TriMemoryV2Layer(nn.Module):
 
 
 # ---------------------------------------------------------------------------
+# CompactEpisodicV3Layer: True O(T * M * D) Pointer-Indirected Episodic Memory
+# ---------------------------------------------------------------------------
+
+class CompactEpisodicV3Layer(nn.Module):
+    """True O(T * M * D) FLOPs & O(T * D + (T/C) * M) memory bounded content-overwrite episodic layer.
+
+    Built directly from Phase 4's Occam's-razor discovery (`tri_memory_v2_no_scratch`):
+      - Alternating 1:1 with Sliding-Window Attention (`dual_memory_otm`).
+      - Zero System 2 GDN overhead; full capacity dedicated to sharp hypersphere RBF episodic memory
+        with learnable per-head overwrite threshold `tau_ow`.
+      - Pointer-indirected chunk-recurrent compact bank (`compact_ops.py`) gives:
+          * Strictly O(T * M * D) training forward & backward FLOPs (linear in sequence length T!).
+          * Strictly O(T * D + (T/C) * M) activation memory (zero `[B,H,T,T]` and zero `[B,H,N_c,T]`).
+          * Zero train/streaming inference discrepancy (bit-identical eviction & overwrite dynamics).
+      - Training-time Noisy Top-M exploration jitter (`noise_std`) + tight capacity regularization
+        (`p_tight`) ensure dropped tokens get explored and `write_proj` learns sharp context sparsity.
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        n_heads: int,
+        *,
+        chunk_size: int = 32,
+        epi_bank_size: int = 256,
+        epi_write_thresh: float = 0.05,
+        p_tight: float = 0.35,
+        noise_std: float = 0.05,
+    ) -> None:
+        super().__init__()
+        assert d_model % n_heads == 0
+        self.d_model = d_model
+        self.n_heads = n_heads
+        self.head_dim = d_model // n_heads
+        self.chunk_size = int(chunk_size)
+        self.epi_bank_size = int(epi_bank_size)
+        self.epi_write_thresh = float(epi_write_thresh)
+        self.p_tight = float(p_tight)
+        self.noise_std = float(noise_std)
+        self._capacity_scale: float = 1.0
+
+        self.qkvg_proj = nn.Linear(d_model, 4 * d_model, bias=False)
+        self.write_proj = nn.Linear(d_model, n_heads, bias=True)
+        nn.init.constant_(self.write_proj.bias, -1.0)
+
+        self.epi_beta_raw = nn.Parameter(torch.full((1, n_heads, 1, 1), 11.0))
+        self.epi_ow_logit = nn.Parameter(torch.full((1, n_heads, 1, 1), 1.5))
+        self.epi_ow_thresh_logit = nn.Parameter(torch.full((1, n_heads, 1, 1), 0.72))
+        self.epi_ridge_raw = nn.Parameter(torch.full((1, n_heads, 1, 1), -1.0))
+
+        self.o_proj = nn.Linear(d_model, d_model, bias=False)
+        nn.init.normal_(self.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(max(1, n_heads)))
+
+    def set_capacity_scale(self, scale: float) -> None:
+        """Scale training-time tight-capacity & exploration noise in [0.0, 1.0]."""
+        self._capacity_scale = max(0.0, min(1.0, float(scale)))
+
+    def _epi_hyperparams(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        beta = F.softplus(self.epi_beta_raw) + 1.0
+        eta_ow = torch.sigmoid(self.epi_ow_logit)
+        tau_ow = 0.35 + 0.55 * torch.sigmoid(self.epi_ow_thresh_logit)  # in (0.35, 0.90), init 0.72
+        ridge = F.softplus(self.epi_ridge_raw) + 0.01
+        return beta, eta_ow, tau_ow, ridge
+
+    def init_state(self, batch_size: int, device: torch.device, dtype: torch.dtype = torch.float32) -> TriMemoryState:
+        H, d, M_epi = self.n_heads, self.head_dim, self.epi_bank_size
+        return TriMemoryState(
+            M=torch.zeros(batch_size, H, 1, 1, dtype=torch.float32, device=device),
+            bank_k=torch.zeros(batch_size, H, M_epi, d, dtype=torch.float32, device=device),
+            bank_v=torch.zeros(batch_size, H, M_epi, d, dtype=torch.float32, device=device),
+            bank_w=torch.zeros(batch_size, H, M_epi, dtype=torch.float32, device=device),
+            step_count=0,
+        )
+
+    def _project(self, u: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        B, T, _ = u.shape
+        H, d = self.n_heads, self.head_dim
+        q, k, v, g = self.qkvg_proj(u).chunk(4, dim=-1)
+        q_f = F.normalize(q.view(B, T, H, d).transpose(1, 2).float(), p=2, dim=-1, eps=1e-5)
+        k_f = F.normalize(k.view(B, T, H, d).transpose(1, 2).float(), p=2, dim=-1, eps=1e-5)
+        v_f = v.view(B, T, H, d).transpose(1, 2).float()
+        g_f = torch.sigmoid(g.view(B, T, H, d).transpose(1, 2).float())
+        w = torch.sigmoid(self.write_proj(u).transpose(1, 2).float())
+        return q_f, k_f, v_f, g_f, w
+
+    def forward(self, u: torch.Tensor) -> torch.Tensor:
+        from ruleshift.public_bench.compact_ops import fused_compact_episodic_memory
+
+        B, T_orig, D = u.shape
+        H = self.n_heads
+        C = self.chunk_size
+        M = self.epi_bank_size
+        pad = (C - (T_orig % C)) % C
+        u_pad = F.pad(u, (0, 0, 0, pad)) if pad > 0 else u
+        T = u_pad.shape[1]
+        N_c = T // C
+
+        q_f, k_f, v_f, g_f, w = self._project(u_pad)
+        if pad > 0:
+            w = w.clone()
+            w[:, :, T_orig:] = 0.0
+        w_epi = torch.where(w > self.epi_write_thresh, w, torch.zeros_like(w)) if self.epi_write_thresh > 0.0 else w
+
+        epi_beta, eta_ow, tau_ow, epi_ridge = self._epi_hyperparams()
+
+        m_eff_bh: torch.Tensor | None = None
+        noise_scores: torch.Tensor | None = None
+        if self.training and N_c > 1:
+            scale = self._capacity_scale
+            eff_p_tight = self.p_tight * scale
+            if eff_p_tight > 0.0 and M >= 8:
+                u_mode = torch.rand(B, H, device=u.device)
+                is_tight = u_mode < eff_p_tight
+                m_lo = max(4, min(M, T) // 8)
+                m_hi = max(m_lo + 1, min(M, max(m_lo + 2, T // 3)))
+                if m_lo < M:
+                    m_tight = torch.randint(m_lo, min(M, m_hi) + 1, (B, H), device=u.device)
+                    m_eff_bh = torch.where(is_tight, m_tight, torch.full((B, H), M, dtype=torch.long, device=u.device))
+            eff_noise = self.noise_std * scale
+            if eff_noise > 0.0:
+                noise_scores = eff_noise * torch.rand(B, H, N_c - 1, M + C, dtype=torch.float32, device=u.device)
+
+        y_epi, w_sum = fused_compact_episodic_memory(
+            q_f,
+            k_f,
+            v_f,
+            w_epi,
+            epi_beta,
+            eta_ow,
+            tau_ow,
+            C,
+            M,
+            m_eff_bh=m_eff_bh,
+            noise_scores=noise_scores,
+        )
+        alpha = w_sum / (epi_ridge + w_sum)
+        y = (g_f * (alpha * y_epi))[:, :, :T_orig, :].to(u.dtype)
+        return self.o_proj(y.transpose(1, 2).contiguous().view(B, T_orig, D))
+
+    @torch.no_grad()
+    def forward_streaming_chunk(self, u_chunk: torch.Tensor, state: TriMemoryState) -> tuple[torch.Tensor, TriMemoryState]:
+        """O(1)-memory streaming step matching `forward()` bit-identically (even under heavy eviction M << T)."""
+        B, C_act, D = u_chunk.shape
+        H, d = self.n_heads, self.head_dim
+        M_epi = state.bank_w.shape[2]
+        q_f, k_f, v_f, g_f, w = self._project(u_chunk)
+        w_c = torch.where(w > self.epi_write_thresh, w, torch.zeros_like(w)) if self.epi_write_thresh > 0.0 else w
+
+        epi_beta, eta_ow, tau_ow, epi_ridge = self._epi_hyperparams()
+        if state.step_count == 0:
+            y_epi = torch.zeros((B, H, C_act, d), dtype=torch.float32, device=u_chunk.device)
+            w_sum = torch.zeros((B, H, C_act, 1), dtype=torch.float32, device=u_chunk.device)
+            w_dec = state.bank_w
+        else:
+            sim = torch.matmul(q_f, state.bank_k.transpose(-1, -2))
+            kern = torch.exp((epi_beta * (sim - 1.0)).clamp(min=-30.0, max=0.0))
+            att_w = kern * state.bank_w[:, :, None, :]
+            w_sum = att_w.sum(dim=-1, keepdim=True)
+            y_epi = torch.matmul(att_w, state.bank_v) / (w_sum + 1e-6)
+
+            ow_scale = 3.0 / (1.0 - tau_ow).clamp_min(0.05)
+            s_ow = F.relu((torch.matmul(k_f, state.bank_k.transpose(-1, -2)) - tau_ow) * ow_scale)
+            haz_sum = (eta_ow * w_c[:, :, :, None] * s_ow).sum(dim=2)
+            haz_sum = torch.where(state.bank_w > 0.0, haz_sum, torch.zeros_like(haz_sum))
+            w_dec = state.bank_w * torch.exp(-haz_sum.clamp(max=20.0))
+
+        # Exact Top-M merge matching `fused_compact_episodic_memory`
+        cand_w = torch.cat([w_dec, w_c], dim=-1)               # [B, H, M + C_act]
+        cand_k = torch.cat([state.bank_k, k_f], dim=2)         # [B, H, M + C_act, d]
+        cand_v = torch.cat([state.bank_v, v_f], dim=2)
+        score = torch.where(cand_w > 0.0, cand_w, torch.full_like(cand_w, -1.0))
+        _, top_src = torch.topk(score, k=M_epi, dim=-1, largest=True, sorted=True)
+        top_src_d = top_src.unsqueeze(-1).expand(-1, -1, -1, d)
+        next_w = torch.gather(cand_w, -1, top_src)
+        keep = next_w > 0.0
+        keep_d = keep.unsqueeze(-1)
+        new_bank_w = torch.where(keep, next_w, torch.zeros_like(next_w))
+        new_bank_k = torch.where(keep_d, torch.gather(cand_k, 2, top_src_d), torch.zeros_like(state.bank_k))
+        new_bank_v = torch.where(keep_d, torch.gather(cand_v, 2, top_src_d), torch.zeros_like(state.bank_v))
+
+        new_st = TriMemoryState(state.M, new_bank_k, new_bank_v, new_bank_w, state.step_count + C_act)
+        alpha = w_sum / (epi_ridge + w_sum)
+        y = (g_f * (alpha * y_epi)).to(u_chunk.dtype)
+        return self.o_proj(y.transpose(1, 2).contiguous().view(B, C_act, D)), new_st
+
+
+# ---------------------------------------------------------------------------
 # Official `fla` GatedDeltaNet Drop-In Wrapper (when `flash-linear-attention` is installed)
 # ---------------------------------------------------------------------------
 
@@ -949,6 +1138,16 @@ class PublicBlock(nn.Module):
                 evict_consolidate=False,
                 enable_scratchpad=False,
             )
+        elif mixer_type == "compact_epi_v3":
+            self.mixer = CompactEpisodicV3Layer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                epi_bank_size=cfg.epi_bank_size,
+                epi_write_thresh=cfg.epi_write_thresh,
+                p_tight=cfg.v2_p_tight,
+                noise_std=cfg.v3_noise_std,
+            )
         else:
             raise ValueError(f"Unknown mixer_type {mixer_type!r}")
 
@@ -960,7 +1159,7 @@ class PublicBlock(nn.Module):
             return None
         if self.mixer_type in ("tri_a10", "tri_a10_no_epi"):
             return self.mixer.init_state(batch_size, device)
-        if self.mixer_type in ("gdn_exact", "tri_wy", "tri_v2", "tri_v2_no_scratch"):
+        if self.mixer_type in ("gdn_exact", "tri_wy", "tri_v2", "tri_v2_no_scratch", "compact_epi_v3"):
             return self.mixer.init_state(batch_size, device, dtype)
         return None
 
@@ -979,7 +1178,7 @@ class PublicBlock(nn.Module):
         u = self.norm1(x_chunk)
         if self.mixer_type in ("full_rope", "full_nope", "swa"):
             m_out, new_state = self.mixer(u, kv_cache=state, use_cache=True)
-        elif self.mixer_type in ("gdn_exact", "tri_a10", "tri_a10_no_epi", "tri_wy", "tri_v2", "tri_v2_no_scratch"):
+        elif self.mixer_type in ("gdn_exact", "tri_a10", "tri_a10_no_epi", "tri_wy", "tri_v2", "tri_v2_no_scratch", "compact_epi_v3"):
             m_out, new_state = self.mixer.forward_streaming_chunk(u, state)
         elif self.mixer_type == "gdn_fla":
             m_out = self.mixer(u, past_key_values=state, use_cache=True)
@@ -1016,6 +1215,8 @@ def _layer_schedule(arch: str, n_layers: int) -> list[str]:
         return ["swa" if (i % 2 == 0) else "tri_v2" for i in range(n_layers)]
     if arch == "tri_memory_v2_no_scratch":
         return ["swa" if (i % 2 == 0) else "tri_v2_no_scratch" for i in range(n_layers)]
+    if arch == "dual_memory_otm":
+        return ["swa" if (i % 2 == 0) else "compact_epi_v3" for i in range(n_layers)]
     raise ValueError(f"Unknown public arch {arch!r}; choose from {PUBLIC_ARCHS}")
 
 
