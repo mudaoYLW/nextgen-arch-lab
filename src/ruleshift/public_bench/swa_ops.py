@@ -399,6 +399,16 @@ def fused_sliding_window_attn(
     W = int(window_size)
     if T <= W:
         return F.scaled_dot_product_attention(q, k, v, is_causal=True)
+    if q.is_cuda and torch.is_autocast_enabled("cuda"):
+        work_dt = torch.get_autocast_dtype("cuda")
+    else:
+        work_dt = torch.promote_types(torch.promote_types(q.dtype, k.dtype), v.dtype)
+    if q.dtype != work_dt:
+        q = q.to(work_dt)
+    if k.dtype != work_dt:
+        k = k.to(work_dt)
+    if v.dtype != work_dt:
+        v = v.to(work_dt)
     if (
         HAS_TRITON
         and q.is_cuda
