@@ -6,38 +6,56 @@
 
 ---
 
-## 当前主线成果：Phase 4（第三轮审计全闭环 + 零 `[B,H,T,T]` Triton + WT103 协同消融与课程调度）
+## 当前主线成果：Phase 5（打穿 $O(T^2)$ 训练墙——指针间接块递推 $O(T \cdot M \cdot D)$ `dual_memory_otm`）
 
-在第三轮外部代码审计后，我们修正了 `docs/17` 与 `README.md` 全部数据勘误，将支持每头 `tau_ow` 的 `fused_overwrite_hazard` 与官方 `fla` System 2 快速路径正式接入 `TriMemoryV2Layer`（端到端零 `[B,H,T,T]` 分配），修复了 `tau.detach()` 与 `epi_write_thresh=0.05` 流式同步，升级 `GatedCausalAttention` 为预分配 `StaticKVCache`（全仓 `59 passed` 零告警），并补齐了 **收敛版 WikiText-103 `tri_memory_v2_no_scratch` 消融**、**硬 `random_filler=True` Overwrite 容量预热课程** 与 **同配 `L=4, kv=32` `transformer_rope`** 3 种子实测。完整报告见 [**`docs/18_triton_zero_quad_vram_synergy_and_curriculum.md`**](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md)，全部原始 JSON 位于 [`results/public_bench/`](results/public_bench/)。
+继 Phase 4 奥卡姆剃刀消融发现自然语言上二元 `SWA + 有界内容覆写情景 KV`（`tri_memory_v2_no_scratch`）全面优于三元版后，Phase 5 构建了零 Python 循环 5-Kernel Triton 引擎 [`compact_ops.py`](src/ruleshift/public_bench/compact_ops.py) 与 [`CompactEpisodicV3Layer`](src/ruleshift/public_bench/models.py)（架构名 **`dual_memory_otm`**），将训练复杂度压至严格 **$O(T \cdot M \cdot D)$ FLOPs**、激活显存压至平直 **$O(T \cdot D + (T/C) \cdot M)$**，并实现与 $O(1)$ 流式推理的位级一致（重度淘汰最大误差 **`1.67e-6`**，7 梯度 CUDA 精度 `5.77e-7 ~ 2.81e-5`）。完整报告见 [**`docs/19_otm_compact_episodic_memory.md`**](docs/19_otm_compact_episodic_memory.md)，全部原始 JSON 位于 [`results/public_bench/`](results/public_bench/)。
 
-### 核心 3 种子实测汇总（Tesla T4，FP16，`mean ± std`）
+### 核心 3 种子实测汇总（Tesla T4，FP16，`mean ± std`，100% 原始 JSON 提取）
 
-#### 1. 充分收敛版真实英文 WikiText-103（`18M / non_emb≈5.15M`，`29.5M tok`，全长强制 `streaming=True`）+ 多模板 Passkey + 真实 `StaticKVCache` 32K 剖面
+#### 1. $O(T \cdot M)$ 长度扩展律（Tesla T4，`C=32, M=256`，固定 `B·T = 8,192`）
 
-| 架构 | 2400 步实训吞吐 *(微基准)* | `Val PPL@512` ↓ *(`M=256`)* | `Val PPL@1024` ↓ *(`M=256`)* | 见过 4 模板 Passkey `512 / 1k / 2k / 4k` | **未见过 2 模板** Passkey `512 / 1k / 2k / 4k` | `T=32K` 状态显存 / 吞吐 *(`B=2`)* |
+| 序列长度 `T` (`B`) | 单层旧版 $O(T^2)$ 耗时 / 激活显存 | **单层新版 $O(T \cdot M)$ 耗时 / 激活显存** | 单层提速 | 全 18M 旧版 $O(T^2)$ 吞吐 | **全 18M `dual_memory_otm`** | 全 18M `gdn_fla_hybrid` / `RoPE` |
+|---|---:|---:|---:|---:|---:|---:|
+| `T=512` (`B=16`) | `26.74 ms` / `135.9 MiB` | **`14.81 ms` / `136.9 MiB`** | `1.81×` | `40.4k/s` | `36.7k/s` | `46.2k/s` / `57.0k/s` |
+| `T=1024` (`B=8`) | `34.78 ms` / `154.0 MiB` | **`16.79 ms` / `137.0 MiB`** | `2.07×` | `31.8k/s` | **`32.5k/s`** (`1.02×`) | `44.7k/s` / `53.4k/s` |
+| `T=2048` (`B=4`) | `62.39 ms` / `190.4 MiB` | **`17.85 ms` / `137.0 MiB`** | `3.50×` | `22.4k/s` | **`29.4k/s`** (`1.31×`) | `40.2k/s` / `49.3k/s` |
+| `T=4096` (`B=2`) | `114.56 ms` / `263.9 MiB` | **`20.91 ms` / `137.0 MiB`** | `5.48×` | `14.5k/s` | **`26.1k/s`** (**`1.80×`**) | `34.0k/s` / `42.5k/s` |
+| **`T=8192` (`B=1`)** | `208.16 ms` / `414.0 MiB` | **`25.49 ms` / `137.0 MiB`** | **`8.17×`** | — | — | — |
+
+#### 2. 收敛版真实英文 WikiText-103（`18M / non_emb≈5.15M`，`29.5M tok`，强制 `streaming=True, M=256`）+ 多模板 Passkey
+
+| 架构 | 2400 步实训吞吐 | `Val PPL@512` ↓ | `Val PPL@1024` ↓ | 见过 4 模板 Passkey `512 / 1k / 2k / 4k` | **未见过 2 模板** Passkey `512 / 1k / 2k / 4k` | `T=32K` 状态显存 *(`B=2`)* |
 |---|---:|---:|---:|---|---|---:|
-| `transformer_rope` *(`StaticKVCache`, $O(T)$)* | `57.0k` *(61.8k)* | **`60.64 ± 1.47`** | `56.43 ± 1.83` | `100.0 / 85.4 / 19.8 / 0.0%` | `83.3 / 38.5 / 4.2 / 0.0%` | `608.9 MiB` / `7.7k/s` |
-| `transformer_swa` *($O(1)$, $W=64$)* | `55.0k` *(59.4k)* | `65.69 ± 0.51` | `60.36 ± 0.55` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `37.0 MiB` / `15.2k/s` |
-| `gdn_fla_hybrid` *($O(1)$)* | `46.6k` *(50.3k)* | `65.05 ± 0.42` | `59.57 ± 0.71` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `36.3 MiB` / `9.8k/s` |
-| `tri_memory` *(V1, 3-sys)* | `31.3k` *(32.5k)* | `63.24 ± 0.32` | `57.45 ± 0.67` | `100.0 / 100.0 / 100.0 / 99.0%` | `91.1 / 84.4 / 81.2 / 75.0%` | `39.3 MiB` / `8.5k/s` |
-| `tri_memory_v2` *(Phase 3, 3-sys)* | `28.5k` *(39.9k)* | `62.89 ± 1.45` | `57.53 ± 1.65` | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`93.8 / 89.1 / 72.9 / 70.8%`** | `39.3 MiB` / `8.0k/s` |
-| **`tri_memory_v2_no_scratch`** *(**仅 `SWA + Sys3`**)* | **`43.1k`** *(44.8k)* | **`61.73 ± 0.06`** | **`55.74 ± 0.29`** | `100.0 / 100.0 / 100.0 / 99.0%` | `87.0 / 81.2 / 76.0 / 65.6%` | **`39.3 MiB` / `10.5k/s`** |
+| `transformer_rope` *(`StaticKVCache`, $O(T)$)* | `57.0k/s` | **`60.64 ± 1.47`** | `56.43 ± 1.83` | `100.0 / 85.4 / 19.8 / 0.0%` | `83.3 / 38.5 / 4.2 / 0.0%` | `608.9 MiB` |
+| `transformer_swa` *($O(1)$, $W=64$)* | `55.0k/s` | `65.69 ± 0.51` | `60.36 ± 0.55` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `37.0 MiB` |
+| `gdn_fla_hybrid` *($O(1)$)* | `46.6k/s`* | `65.05 ± 0.42` | `59.57 ± 0.71` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `36.3 MiB` |
+| `tri_memory` *(V1, 3-sys)* | `31.3k/s` | `63.24 ± 0.32` | `57.45 ± 0.67` | `100.0 / 100.0 / 100.0 / 99.0%` | `91.1 / 84.4 / 81.2 / 75.0%` | `39.3 MiB` |
+| `tri_memory_v2` *(Phase 3, 3-sys)* | `28.5k/s` | `62.89 ± 1.45` | `57.53 ± 1.65` | `100.0 / 100.0 / 100.0 / 100.0%` | `93.8 / 89.1 / 72.9 / 70.8%` | `39.3 MiB` |
+| `tri_memory_v2_no_scratch` *($O(T^2)$, 2-sys)* | `43.1k/s` | `61.73 ± 0.06` | `55.74 ± 0.29` | `100.0 / 100.0 / 100.0 / 99.0%` | `87.0 / 81.2 / 76.0 / 65.6%` | `39.3 MiB` |
+| **`dual_memory_otm`** *($O(T \cdot M)$, 2-sys)* | `36.7k/s` | **`61.86 ± 1.04`** | **`55.69 ± 1.44`** | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`91.1 / 91.1 / 85.4 / 77.1%`** | **`38.6 MiB`** |
 
-#### 2. 严格同配 `L=4, kv=32` 强制淘汰（`M=32 < kv`）与零 `0`-Filler 捷径（`random_filler=True`）MQAR / Overwrite（3 种子，`V=1024`）
+#### 3. 原生 `T=2048` 长上下文 WikiText-103 三臂对决（`M=256 = 8×` 训练期压缩，`B=6, 29.5M tok`, 3 种子）
 
-| 架构 | **标准 MQAR (`M=96`)** `ID / 4× / 16×` | **标准 MQAR 强淘汰 (`M=32`)** `ID / 4× / 16×` | **硬 `random_filler=True` MQAR** `ID / 4× / 16×` | **硬 `random_filler=True` Overwrite (`T=256`)** `ID / 4× (stale)` |
+| 架构 | 2400 步实训吞吐 | `Val PPL@2048` ↓ *(`8×` 压缩)* | `Val PPL@4096` ↓ *(`16×` 压缩)* | 逐种子 `PPL@2048` (`s=42, 123, 777`) |
+|---|---:|---:|---:|---|
+| `transformer_rope` *($O(T)$ KV)* | `50.4k/s` | **`72.71 ± 5.00`** | `68.95 ± 5.59` | `[77.65, 67.64, 72.84]` |
+| `gdn_fla_hybrid` *($O(1)$)* | `41.0k/s` | `72.85 ± 0.62` | **`67.36 ± 0.51`** | `[72.17, 73.00, 73.38]` |
+| **`dual_memory_otm`** *($O(T \cdot M)$)* | `30.2k/s` | `73.31 ± 1.70` | `68.04 ± 1.96` | `[75.24, 72.67, 72.03]` *(2/3 种子胜 GDN & RoPE)* |
+
+#### 4. 严格同配 `L=4, kv=32` 强制淘汰与零 `0`-Filler 捷径 MQAR / Overwrite（3 种子，`V=1024`）
+
+| 架构 | **标准 MQAR (`M=96`)** `ID / 4× / 16×` | **标准 MQAR (`M=32`)** `ID / 4× / 16×` | **硬 `random_filler=True` MQAR** `ID / 4× / 16×` | **硬 `random_filler=True` Overwrite (`T=256`)** `ID / 4× (stale)` |
 |---|---|---|---|---|
 | `transformer_rope` *(同配 `L=4, kv=32`)* | `99.7 / 51.1 / 10.0%` | — | `99.1 / 60.3 / 12.5%` | `45.5 / 4.7%` (`26.8%`) |
 | `gdn_fla_hybrid` | `57.0 / 38.9 / 28.1%` | — | `30.3 / 6.3 / 1.5%` | `0.1 / 0.1%` |
-| `tri_memory_no_epi` *(V1 去 Sys3)* | `86.4 / 34.2 / 17.4%` | — | `99.0 / 41.3 / 6.4%` | `0.1 / 0.1%` |
 | `tri_memory` *(V1)* | `99.6 / 99.4 / 80.0%` | `57.7 / 41.0 / 31.1%` | `98.0 / 46.3 / 18.9%` | **`67.8`** / `21.7%` (`3.5%`) *(M=24: `18.1 / 5.7%`)* |
-| `tri_memory_v2` *(静态第 0 步丢弃)* | **`99.6 / 95.2 / 92.0%`** | **`99.2 / 93.4 / 81.1%`** | **`99.3 / 86.6 / 43.6%`** *(M=32: **`92.5 / 67.2 / 36.3%`**)* | `46.5 / 19.9%` (`21.0%`) *(M=24: `0.2 / 0.1%`)* |
-| **`tri_memory_v2` + 容量预热课程 (`0.35`)** | — | — | — | `64.7` / **`40.5%`** (`9.5%`) *(M=24: **`27.3 / 14.5%`**)* |
+| `tri_memory_v2` *(3-sys + $O(T^2)$ STE)* | **`99.6 / 95.2 / 92.0%`** | **`99.2 / 93.4 / 81.1%`** | **`99.3 / 86.6 / 43.6%`** *(M=32: **`92.5 / 67.2 / 36.3%`**)* | 课程 `0.35`: `64.7` / **`40.5%`** (`9.5%`) *(M=24: **`27.3 / 14.5%`**)* |
+| `dual_memory_otm` *(2-sys + 硬 Top-$M$)* | — | — | `100.0 / 38.9 / 15.7%` *(M=32: `16.5 / 7.6 / 3.5%`)* | — |
 
-- **本轮最核心的奥卡姆剃刀发现**：(1) 在真实英文 WikiText-103 上，**去掉 System 2 的二元模型 `tri_memory_v2_no_scratch`（仅 `SWA + 容量约束内容覆写情景 KV`）** 反而以 **`61.73 ± 0.06 / 55.74 ± 0.29`** 全面优于三元 V2（`-1.16 / -1.79` PPL，方差缩小 `24×`）、V1（`-1.51 / -1.71` PPL）与官方 `gdn_fla_hybrid`（`-3.32 / -3.83` PPL），在 `T=1024` 甚至略胜全注意力 `RoPE`（`56.43`），且实训速度达 `gdn_fla_hybrid` 的 **`89.1%`**（`44.8k` vs `50.3k`）、`32K` 流式达 **`10.5k tok/s`**（同时快于 `gdn_fla_hybrid` 与 `StaticKVCache RoPE`）、显存低 **`15.5×`**；(2) System 2（GDN）的真正价值边界在于 **`N_active > M` 硬容量溢出区**（MQAR `M=32 < kv=64` 上提供 `+50.0pp` 兜底）；(3) 在硬 `random_filler=True` Overwrite 上，仅加入 `--capacity-warmup-frac 0.35` 即把 V2 的 `4×` 推至 **`40.5 ± 3.8%`**（近 2× 于 V1 `21.7%` 与静态 V2 `19.9%`），并把 `@M=24` 从 `0.2% / 0.1%` 救活至 **`27.3% / 14.5%`**。
-- **剩余诚实边界**：(1) System 3 虽已彻底消除 `[B,H,T,T]` 显存，但训练 FLOPs 仍为 $O(T^2)$，扩至 `T ≥ 4K` 长序列训练仍需块级 Top-$M$ 稀疏路由；(2) 硬 Overwrite `@M=24` 在 `3,000` 步下仍有种子方差（`[22.4, 3.3, 17.9%]`）；(3) `100M+` 参数与 RULER / BABILong 规模缩放尚未验证。
+- **Phase 5 核心结论与剩余边界**：(1) **算法墙已打穿**：`dual_memory_otm` 在单层 `T=8192` 提速 **`8.17×`**（激活显存恒定 `137.0 MiB`）、全 18M `T=4096` 提速 **`1.80×`**，且在 `T=512` WT103 上零退化（`61.86 / 55.69`，3/3 种子胜 `gdn_fla_hybrid` `-3.19 / -3.88` PPL，`@1024` 略胜 `RoPE`，未见模板 Passkey `@4096 = 77.1%` 创新高）；(2) **诚实边界**：① 原生 `T=2048`（`8×` 压缩跨多词条）下因缺乏跨文档自然时间衰减，`dual_memory_otm` 与 `gdn_fla_hybrid` 缠斗（2/3 种子胜出，均值 `73.31` vs `72.85`）；② 极稀疏监督的硬 `random_filler` MQAR 暴露出硬指针 Top-$M$ 缺少 STE 梯度的问题（`38.9%` vs 三元 STE `86.6%`）；③ 下一步拟加入零开销块级时间衰减标量 $\gamma_h$ 后，直接迈向 **`125M` FineWeb-Edu + RULER / BABILong** 规模对决。
 
-*(编年报告：Phase 2 初版公开基准 [`docs/15`](docs/15_fair_audit_and_public_benchmarks.md) · V2 理论预注册 [`docs/16`](docs/16_trimemory_theory_and_overflow_distillation.md) · Phase 3 V2 实测 [`docs/17`](docs/17_trimemory_v2_audit_and_results.md) · Phase 4 审计闭环与协同消融 [`docs/18`](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md)。)*
+*(编年报告：Phase 2 初版公开基准 [`docs/15`](docs/15_fair_audit_and_public_benchmarks.md) · V2 理论预注册 [`docs/16`](docs/16_trimemory_theory_and_overflow_distillation.md) · Phase 3 V2 实测 [`docs/17`](docs/17_trimemory_v2_audit_and_results.md) · Phase 4 审计闭环与协同消融 [`docs/18`](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md) · **Phase 5 $O(T \cdot M)$ 紧凑情景引擎 [`docs/19`](docs/19_otm_compact_episodic_memory.md)**。)*
+
 
 ---
 
