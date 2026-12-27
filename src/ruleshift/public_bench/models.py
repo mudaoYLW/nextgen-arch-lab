@@ -51,6 +51,7 @@ PUBLIC_ARCHS: tuple[str, ...] = (
     "tri_memory_v2_no_scratch",
     "dual_memory_otm",
     "dual_memory_otm_decay",
+    "dual_memory_otm_anchored",
 )
 
 
@@ -876,6 +877,7 @@ class CompactEpisodicV3Layer(nn.Module):
         p_tight: float = 0.35,
         noise_std: float = 0.05,
         use_chunk_decay: bool = False,
+        n_archive_heads: int = 0,
     ) -> None:
         super().__init__()
         assert d_model % n_heads == 0
@@ -888,6 +890,9 @@ class CompactEpisodicV3Layer(nn.Module):
         self.p_tight = float(p_tight)
         self.noise_std = float(noise_std)
         self.use_chunk_decay = bool(use_chunk_decay)
+        self.n_archive_heads = int(n_archive_heads) if self.use_chunk_decay else 0
+        if self.n_archive_heads < 0 or self.n_archive_heads >= n_heads:
+            raise ValueError(f"n_archive_heads must satisfy 0 <= n_archive_heads < n_heads ({n_heads}), got {n_archive_heads}")
         self._capacity_scale: float = 1.0
 
         self.qkvg_proj = nn.Linear(d_model, 4 * d_model, bias=False)
@@ -898,13 +903,22 @@ class CompactEpisodicV3Layer(nn.Module):
         self.epi_ow_logit = nn.Parameter(torch.full((1, n_heads, 1, 1), 1.5))
         self.epi_ow_thresh_logit = nn.Parameter(torch.full((1, n_heads, 1, 1), 0.72))
         self.epi_ridge_raw = nn.Parameter(torch.full((1, n_heads, 1, 1), -1.0))
+        arch_mask = torch.zeros((1, n_heads, 1, 1), dtype=torch.bool)
         if self.use_chunk_decay:
-            # Multi-timescale chunk retention gamma_h = sigmoid(logit) in ~[0.924, 0.9975] per 32-tok chunk:
-            # fast heads flush stale articles at T>=2048 while slow heads preserve Passkey/needle facts over 4K-32K.
-            init_logits = torch.linspace(2.5, 6.0, n_heads) if n_heads > 1 else torch.tensor([4.5])
+            if self.n_archive_heads > 0:
+                # Anchored Multi-Timescale Decay: last `n_archive_heads` stay pinned at gamma_h == 1.0
+                # (infinite-horizon archival exact recall), while remaining heads learn cross-doc decay.
+                n_dec = n_heads - self.n_archive_heads
+                dec_logits = torch.linspace(2.2, 4.5, n_dec) if n_dec > 1 else torch.tensor([3.5])
+                init_logits = torch.cat([dec_logits, torch.zeros(self.n_archive_heads)], dim=0)
+                arch_mask[:, n_dec:, :, :] = True
+            else:
+                # Unpinned multi-timescale decay gamma_h = sigmoid(logit) in ~[0.924, 0.9975] per 32-tok chunk.
+                init_logits = torch.linspace(2.5, 6.0, n_heads) if n_heads > 1 else torch.tensor([4.5])
             self.epi_decay_logit: nn.Parameter | None = nn.Parameter(init_logits.view(1, n_heads, 1, 1))
         else:
             self.epi_decay_logit = None
+        self.register_buffer("_archive_head_mask", arch_mask, persistent=False)
 
         self.o_proj = nn.Linear(d_model, d_model, bias=False)
         nn.init.normal_(self.o_proj.weight, mean=0.0, std=0.02 / math.sqrt(max(1, n_heads)))
@@ -913,6 +927,15 @@ class CompactEpisodicV3Layer(nn.Module):
         """Scale training-time tight-capacity & exploration noise in [0.0, 1.0]."""
         self._capacity_scale = max(0.0, min(1.0, float(scale)))
 
+    def effective_chunk_decay(self) -> torch.Tensor | None:
+        """Return effective per-head chunk decay tensor `[1, H, 1, 1]`, with anchored archive heads pinned to 1.0."""
+        if self.epi_decay_logit is None:
+            return None
+        g = torch.sigmoid(self.epi_decay_logit)
+        if self.n_archive_heads > 0:
+            g = torch.where(self._archive_head_mask, torch.ones_like(g), g)
+        return g
+
     def _epi_hyperparams(
         self,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
@@ -920,7 +943,7 @@ class CompactEpisodicV3Layer(nn.Module):
         eta_ow = torch.sigmoid(self.epi_ow_logit)
         tau_ow = 0.35 + 0.55 * torch.sigmoid(self.epi_ow_thresh_logit)  # in (0.35, 0.90), init 0.72
         ridge = F.softplus(self.epi_ridge_raw) + 0.01
-        chunk_decay = torch.sigmoid(self.epi_decay_logit) if self.epi_decay_logit is not None else None
+        chunk_decay = self.effective_chunk_decay()
         return beta, eta_ow, tau_ow, ridge, chunk_decay
 
     def init_state(self, batch_size: int, device: torch.device, dtype: torch.dtype = torch.float32) -> TriMemoryState:
@@ -1176,6 +1199,19 @@ class PublicBlock(nn.Module):
                 p_tight=cfg.v2_p_tight,
                 noise_std=cfg.v3_noise_std,
                 use_chunk_decay=True,
+                n_archive_heads=0,
+            )
+        elif mixer_type == "compact_epi_v3_anchored":
+            self.mixer = CompactEpisodicV3Layer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                epi_bank_size=cfg.epi_bank_size,
+                epi_write_thresh=cfg.epi_write_thresh,
+                p_tight=cfg.v2_p_tight,
+                noise_std=cfg.v3_noise_std,
+                use_chunk_decay=True,
+                n_archive_heads=(max(1, cfg.n_heads // 4) if cfg.n_heads > 1 else 0),
             )
         else:
             raise ValueError(f"Unknown mixer_type {mixer_type!r}")
@@ -1188,7 +1224,10 @@ class PublicBlock(nn.Module):
             return None
         if self.mixer_type in ("tri_a10", "tri_a10_no_epi"):
             return self.mixer.init_state(batch_size, device)
-        if self.mixer_type in ("gdn_exact", "tri_wy", "tri_v2", "tri_v2_no_scratch", "compact_epi_v3", "compact_epi_v3_decay"):
+        if self.mixer_type in (
+            "gdn_exact", "tri_wy", "tri_v2", "tri_v2_no_scratch",
+            "compact_epi_v3", "compact_epi_v3_decay", "compact_epi_v3_anchored",
+        ):
             return self.mixer.init_state(batch_size, device, dtype)
         return None
 
@@ -1209,7 +1248,7 @@ class PublicBlock(nn.Module):
             m_out, new_state = self.mixer(u, kv_cache=state, use_cache=True)
         elif self.mixer_type in (
             "gdn_exact", "tri_a10", "tri_a10_no_epi", "tri_wy",
-            "tri_v2", "tri_v2_no_scratch", "compact_epi_v3", "compact_epi_v3_decay",
+            "tri_v2", "tri_v2_no_scratch", "compact_epi_v3", "compact_epi_v3_decay", "compact_epi_v3_anchored",
         ):
             m_out, new_state = self.mixer.forward_streaming_chunk(u, state)
         elif self.mixer_type == "gdn_fla":
@@ -1251,6 +1290,8 @@ def _layer_schedule(arch: str, n_layers: int) -> list[str]:
         return ["swa" if (i % 2 == 0) else "compact_epi_v3" for i in range(n_layers)]
     if arch == "dual_memory_otm_decay":
         return ["swa" if (i % 2 == 0) else "compact_epi_v3_decay" for i in range(n_layers)]
+    if arch == "dual_memory_otm_anchored":
+        return ["swa" if (i % 2 == 0) else "compact_epi_v3_anchored" for i in range(n_layers)]
     raise ValueError(f"Unknown public arch {arch!r}; choose from {PUBLIC_ARCHS}")
 
 

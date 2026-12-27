@@ -341,7 +341,12 @@ def train_and_eval_text_lm_arm(
 
     learned_decay: dict[str, list[float]] = {}
     for li, blk in enumerate(model.blocks):
-        if hasattr(blk.mixer, "epi_decay_logit") and blk.mixer.epi_decay_logit is not None:
+        if hasattr(blk.mixer, "effective_chunk_decay"):
+            g_eff = blk.mixer.effective_chunk_decay()
+            if g_eff is not None:
+                g_vals = g_eff.detach().reshape(-1).cpu().tolist()
+                learned_decay[f"layer_{li}"] = [round(float(x), 5) for x in g_vals]
+        elif hasattr(blk.mixer, "epi_decay_logit") and blk.mixer.epi_decay_logit is not None:
             g_vals = torch.sigmoid(blk.mixer.epi_decay_logit.detach()).reshape(-1).cpu().tolist()
             learned_decay[f"layer_{li}"] = [round(float(x), 5) for x in g_vals]
 

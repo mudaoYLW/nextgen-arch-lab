@@ -37,6 +37,7 @@ LOCAL_PUBLIC_ARCHS = (
     "tri_memory_v2_no_scratch",
     "dual_memory_otm",
     "dual_memory_otm_decay",
+    "dual_memory_otm_anchored",
 )
 
 
@@ -440,7 +441,7 @@ def test_dual_memory_otm_heavy_eviction_parity_causality_and_no_dead_params() ->
         v2_p_tight=0.50,
         v3_noise_std=0.05,
     )
-    for arch_name in ("dual_memory_otm", "dual_memory_otm_decay"):
+    for arch_name in ("dual_memory_otm", "dual_memory_otm_decay", "dual_memory_otm_anchored"):
         m = build_public_model(arch_name, cfg)
         # Shift write_proj so some tokens fall below 0.05 and some stay above
         with torch.no_grad():
@@ -482,6 +483,13 @@ def test_dual_memory_otm_heavy_eviction_parity_causality_and_no_dead_params() ->
         if arch_name == "dual_memory_otm_decay":
             assert layer.epi_decay_logit is not None
             assert float(layer.epi_decay_logit.grad.abs().sum()) > 0.0
+        elif arch_name == "dual_memory_otm_anchored":
+            assert layer.epi_decay_logit is not None
+            g_eff = layer.effective_chunk_decay().detach().reshape(-1)
+            assert float(g_eff[-1]) == 1.0, f"Anchored archival head must be pinned at 1.0, got {g_eff}"
+            assert bool((g_eff[:-1] < 1.0).all()), f"Decaying heads must be < 1.0, got {g_eff}"
+            assert float(layer.epi_decay_logit.grad[:, -1].abs().sum()) == 0.0
+            assert float(layer.epi_decay_logit.grad[:, :-1].abs().sum()) > 0.0
 
 
 def test_compact_ops_finite_diff_gradients() -> None:
