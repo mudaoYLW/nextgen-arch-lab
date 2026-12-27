@@ -106,3 +106,19 @@ STS2_GAME_VERSION=v0.111.0 PYTHONPATH=/path/to/spire-mentor/sts2-pycli/python:sr
 | `RCOT-1M` | `1.073M` | `0.0% / 64.0% / 3.5%` | `24.61` | — | — | `R=1..6` 平坦不动点 |
 | `GDN-1M` | `1.062M` | `0.0% / 48.5% / 4.5%` | `21.55` | — | — | 20M 长程显著落后于 `LV6`（`-4.18` 层） |
 | `A12-LWM` / `A12-TCR` | — | *未运行* | — | — | — | **已暂停归档**（强绑定 STS2 规则，先回到通用公开基准验证原语） |
+
+---
+
+## 开源协议与引用（License & Citation）
+
+本项目源代码采用 [**Apache License 2.0**](LICENSE) 开源协议。使用、修改或基于本项目开展后续研究时，请保留原始版权与修改声明，并在论文或技术报告中引用：
+
+```bibtex
+@misc{mudaoylw2026nextgenarchlab,
+  title        = {nextgen-arch-lab: Capacity-Constrained Content-Overwrite Episodic Memory and Hybrid Sequence Architectures},
+  author       = {mudaoYLW},
+  year         = {2026},
+  howpublished = {\url{https://github.com/mudaoYLW/nextgen-arch-lab}}
+}
+```
+

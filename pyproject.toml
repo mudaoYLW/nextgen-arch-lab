@@ -7,6 +7,7 @@ name = "ruleshift-lab"
 version = "0.1.0"
 description = "Fast scientific sandbox (RuleShift-Card) and architecture lab for Few-Shot Rule Induction & Continual Learning without Forgetting"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.0.0",
