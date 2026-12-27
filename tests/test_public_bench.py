@@ -584,5 +584,39 @@ def test_swa_ops_reference_and_window_causality() -> None:
         for name, t in (("q", q), ("k", k), ("v", v)):
             assert t.grad is not None and torch.isfinite(t.grad).all(), f"Bad grad on {name}"
 
+    # Verify mixed-dtype alignment works even on the T <= W short-sequence fast path
+    qm = torch.randn(1, 2, 16, 16, dtype=torch.float32)
+    km = torch.randn(1, 2, 16, 16, dtype=torch.float32)
+    vm = torch.randn(1, 2, 16, 16, dtype=torch.bfloat16)
+    om = fused_sliding_window_attn(qm, km, vm, window_size=32)
+    assert om.dtype == torch.float32 and torch.isfinite(om).all()
+
+
+def test_weight_decay_excludes_4d_scalar_hyperparams() -> None:
+    """Verify split_weight_decay_params never puts (1, H, 1, 1) episodic scalar params into the weight-decay group."""
+    from ruleshift.public_bench import split_weight_decay_params
+
+    cfg = PublicModelConfig(
+        vocab_size=256, d_model=64, n_layers=4, n_heads=4,
+        window_size=16, chunk_size=16, epi_bank_size=32,
+    )
+    for arch in ("dual_memory_otm", "dual_memory_otm_decay", "dual_memory_otm_anchored", "tri_memory_v2"):
+        m = build_public_model(arch, cfg)
+        groups = split_weight_decay_params(m, weight_decay=0.1)
+        decay_ids = {id(p) for p in groups[0]["params"]}
+        nodecay_ids = {id(p) for p in groups[1]["params"]}
+        assert groups[0]["weight_decay"] == 0.1
+        assert groups[1]["weight_decay"] == 0.0
+        assert len(decay_ids) > 0 and len(nodecay_ids) > 0
+        for name, p in m.named_parameters():
+            if not p.requires_grad:
+                continue
+            if sum(s > 1 for s in p.shape) < 2 or "tok_emb" in name or "lm_head" in name:
+                assert id(p) in nodecay_ids, f"Scalar/embedding param {arch}.{name} {tuple(p.shape)} leaked into weight_decay!"
+                assert id(p) not in decay_ids
+            else:
+                assert id(p) in decay_ids, f"Matrix param {arch}.{name} {tuple(p.shape)} missing from weight_decay!"
+
+
 
 

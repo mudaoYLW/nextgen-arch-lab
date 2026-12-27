@@ -1436,3 +1436,26 @@ def build_public_model(arch: str, cfg: PublicModelConfig | None = None, *, grad_
         base.update(overrides)
         cfg = PublicModelConfig(**base)
     return PublicSequenceLM(arch, cfg, grad_checkpoint=grad_checkpoint)
+
+
+def split_weight_decay_params(model: nn.Module, *, weight_decay: float) -> list[dict[str, Any]]:
+    """Split trainable parameters into AdamW decay / no-decay groups.
+
+    Only applies weight decay to genuine multi-axis matrix/conv weights (`sum(s > 1 for s in p.shape) >= 2`),
+    excluding embeddings (`tok_emb`, `lm_head`), 1D biases/norms, AND reshaped per-head scalar parameters
+    like `(1, H, 1, 1)` (`epi_decay_logit`, `epi_beta_raw`, `epi_ow_logit`, `epi_ow_thresh_logit`, `epi_ridge_raw`).
+    """
+    decay_p: list[nn.Parameter] = []
+    nodecay_p: list[nn.Parameter] = []
+    for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
+        is_matrix = sum(s > 1 for s in p.shape) >= 2
+        if is_matrix and "tok_emb" not in name and "lm_head" not in name:
+            decay_p.append(p)
+        else:
+            nodecay_p.append(p)
+    return [
+        {"params": decay_p, "weight_decay": float(weight_decay)},
+        {"params": nodecay_p, "weight_decay": 0.0},
+    ]

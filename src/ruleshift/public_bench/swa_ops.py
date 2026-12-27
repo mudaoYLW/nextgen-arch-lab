@@ -397,8 +397,6 @@ def fused_sliding_window_attn(
     """True O(T * W * D) Flash Sliding-Window Attention on CUDA (zero [T, T] mask; exact PyTorch fallback on CPU)."""
     _, _, T, D = q.shape
     W = int(window_size)
-    if T <= W:
-        return F.scaled_dot_product_attention(q, k, v, is_causal=True)
     if q.is_cuda and torch.is_autocast_enabled("cuda"):
         work_dt = torch.get_autocast_dtype("cuda")
     else:
@@ -409,6 +407,8 @@ def fused_sliding_window_attn(
         k = k.to(work_dt)
     if v.dtype != work_dt:
         v = v.to(work_dt)
+    if T <= W:
+        return F.scaled_dot_product_attention(q, k, v, is_causal=True)
     if (
         HAS_TRITON
         and q.is_cuda

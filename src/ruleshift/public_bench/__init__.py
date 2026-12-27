@@ -16,6 +16,7 @@ from ruleshift.public_bench.models import (
     PublicSequenceLM,
     build_public_model,
     has_official_fla,
+    split_weight_decay_params,
 )
 from ruleshift.public_bench.mqar import (
     MQARBatch,
@@ -32,4 +33,5 @@ __all__ = [
     "generate_mqar_batch",
     "generate_overwrite_mqar_batch",
     "has_official_fla",
+    "split_weight_decay_params",
 ]

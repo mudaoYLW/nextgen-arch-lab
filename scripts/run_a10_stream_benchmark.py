@@ -185,7 +185,7 @@ def train_and_eval_one(
     for name, p in model.named_parameters():
         if not p.requires_grad:
             continue
-        if p.ndim >= 2 and "tok_emb" not in name and "lm_head" not in name:
+        if sum(s > 1 for s in p.shape) >= 2 and "tok_emb" not in name and "lm_head" not in name:
             hidden_params.append(p)
         else:
             scalar_params.append(p)

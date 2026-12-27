@@ -19,7 +19,12 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from ruleshift.public_bench.models import PublicModelConfig, build_public_model, has_official_fla
+from ruleshift.public_bench.models import (
+    PublicModelConfig,
+    build_public_model,
+    has_official_fla,
+    split_weight_decay_params,
+)
 from ruleshift.public_bench.text_lm import (
     GPT2_VOCAB_PADDED,
     generate_passkey_batch,
@@ -179,16 +184,8 @@ def train_and_eval_text_lm_arm(
         for i in range(len(model.blocks)):
             model.blocks[i] = torch.compile(model.blocks[i])
 
-    decay_p = [
-        p for n, p in model.named_parameters()
-        if p.requires_grad and p.ndim >= 2 and "tok_emb" not in n and "lm_head" not in n
-    ]
-    nodecay_p = [
-        p for n, p in model.named_parameters()
-        if p.requires_grad and not (p.ndim >= 2 and "tok_emb" not in n and "lm_head" not in n)
-    ]
     opt = torch.optim.AdamW(
-        [{"params": decay_p, "weight_decay": 0.1}, {"params": nodecay_p, "weight_decay": 0.0}],
+        split_weight_decay_params(model, weight_decay=0.1),
         lr=lr,
         betas=(0.9, 0.95),
     )
@@ -256,6 +253,22 @@ def train_and_eval_text_lm_arm(
         for i in range(len(model.blocks)):
             if hasattr(model.blocks[i], "_orig_mod"):
                 model.blocks[i] = model.blocks[i]._orig_mod
+
+    def _snapshot_chunk_decay() -> dict[str, list[float]]:
+        snap: dict[str, list[float]] = {}
+        for li, blk in enumerate(model.blocks):
+            raw_blk = getattr(blk, "_orig_mod", blk)
+            mixer = raw_blk.mixer
+            if hasattr(mixer, "effective_chunk_decay"):
+                g_eff = mixer.effective_chunk_decay()
+                if g_eff is not None:
+                    snap[f"layer_{li}"] = [round(float(x), 5) for x in g_eff.detach().reshape(-1).cpu().tolist()]
+            elif hasattr(mixer, "epi_decay_logit") and mixer.epi_decay_logit is not None:
+                g_vals = torch.sigmoid(mixer.epi_decay_logit.detach()).reshape(-1).cpu().tolist()
+                snap[f"layer_{li}"] = [round(float(x), 5) for x in g_vals]
+        return snap
+
+    learned_decay_pretrain = _snapshot_chunk_decay()
 
     metrics: dict[str, float] = {}
     # Strictly evaluate BOTH seq_len and 2*seq_len via O(1) streaming so bounded epi_bank_size M is enforced everywhere!
@@ -339,16 +352,7 @@ def train_and_eval_text_lm_arm(
             model, lengths=profile_lengths, batch_size=2, device=device, use_bf16=use_bf16
         )
 
-    learned_decay: dict[str, list[float]] = {}
-    for li, blk in enumerate(model.blocks):
-        if hasattr(blk.mixer, "effective_chunk_decay"):
-            g_eff = blk.mixer.effective_chunk_decay()
-            if g_eff is not None:
-                g_vals = g_eff.detach().reshape(-1).cpu().tolist()
-                learned_decay[f"layer_{li}"] = [round(float(x), 5) for x in g_vals]
-        elif hasattr(blk.mixer, "epi_decay_logit") and blk.mixer.epi_decay_logit is not None:
-            g_vals = torch.sigmoid(blk.mixer.epi_decay_logit.detach()).reshape(-1).cpu().tolist()
-            learned_decay[f"layer_{li}"] = [round(float(x), 5) for x in g_vals]
+    learned_decay_post_sft = _snapshot_chunk_decay() if passkey_sft_steps > 0 else learned_decay_pretrain
 
     res = {
         "arch": arch,
@@ -363,7 +367,9 @@ def train_and_eval_text_lm_arm(
         "pretrain_tok_per_s": round((steps * batch_size * grad_accum * seq_len) / max(1e-6, pretrain_s), 1),
         "metrics": metrics,
         "profile": profile,
-        "learned_chunk_decay": learned_decay,
+        "learned_chunk_decay_pretrain": learned_decay_pretrain,
+        "learned_chunk_decay_post_sft": learned_decay_post_sft,
+        "learned_chunk_decay": learned_decay_post_sft,
     }
     pk_str = " | ".join(f"{k}={v*100:4.1f}%" for k, v in metrics.items() if k.startswith("passkey_") and k.endswith("_exact"))
     print(

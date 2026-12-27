@@ -20,7 +20,12 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from ruleshift.public_bench.models import PublicModelConfig, build_public_model, has_official_fla
+from ruleshift.public_bench.models import (
+    PublicModelConfig,
+    build_public_model,
+    has_official_fla,
+    split_weight_decay_params,
+)
 from ruleshift.public_bench.mqar import (
     IGNORE_INDEX,
     generate_mqar_batch,
@@ -166,16 +171,8 @@ def train_and_eval_mqar_arm(
         for i in range(len(model.blocks)):
             model.blocks[i] = torch.compile(model.blocks[i])
 
-    decay_p = [
-        p for n, p in model.named_parameters()
-        if p.requires_grad and p.ndim >= 2 and "tok_emb" not in n and "lm_head" not in n
-    ]
-    nodecay_p = [
-        p for n, p in model.named_parameters()
-        if p.requires_grad and not (p.ndim >= 2 and "tok_emb" not in n and "lm_head" not in n)
-    ]
     opt = torch.optim.AdamW(
-        [{"params": decay_p, "weight_decay": 0.05}, {"params": nodecay_p, "weight_decay": 0.0}],
+        split_weight_decay_params(model, weight_decay=0.05),
         lr=lr,
         betas=(0.9, 0.95),
     )

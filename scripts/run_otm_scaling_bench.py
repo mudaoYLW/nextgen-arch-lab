@@ -132,7 +132,7 @@ def check_compact_cuda_parity(device: torch.device) -> dict:
         vocab_size=256, d_model=256, n_layers=4, n_heads=4,
         window_size=64, chunk_size=32, epi_bank_size=48, epi_write_thresh=0.05,
     )
-    for arch_name in ("dual_memory_otm", "dual_memory_otm_decay"):
+    for arch_name in ("dual_memory_otm", "dual_memory_otm_decay", "dual_memory_otm_anchored"):
         m = build_public_model(arch_name, cfg).to(device).eval()
         with torch.no_grad():
             yp = m(x)
@@ -284,7 +284,13 @@ def bench_full_18m_scaling(
     """Compare full 6-layer 18M training throughput & peak VRAM across T=512..8192 (fixed B*T=8192)."""
     amp_dtype = _select_amp_dtype(device)
     amp_on = amp_dtype != torch.float32
-    archs = ["transformer_rope", "tri_memory_v2_no_scratch", "dual_memory_otm", "dual_memory_otm_decay"]
+    archs = [
+        "transformer_rope",
+        "tri_memory_v2_no_scratch",
+        "dual_memory_otm",
+        "dual_memory_otm_decay",
+        "dual_memory_otm_anchored",
+    ]
     if has_official_fla():
         archs.insert(1, "gdn_fla_hybrid")
 
