@@ -2,49 +2,54 @@
 
 > **序列记忆与通用架构实验仓**：在严格控制变量、多随机种子与公认公开基准下，检验 **三元记忆序列层（`TriMemoryFastLayer`：局部窗口注意力 + 逐 Token 门控 Delta 状态 + 有界内容覆写情景 KV）** 与 **标准 Full-Attention Transformer（SDPA/RoPE/NoPE）**、**Sliding-Window Transformer**、**逐 Token Gated DeltaNet（含官方 `fla` 内核对照）** 的真实边界。
 >
-> **English Technical Note (v0.1.0):** For a concise, self-contained English summary of our $O(T \cdot M \cdot D)$ Triton episodic memory engine, 3-seed benchmarks, and explicit limitations, see [**`docs/TECHNICAL_REPORT_V0.1.md`**](docs/TECHNICAL_REPORT_V0.1.md).
+> **English Technical Note (v0.2.0):** For a concise, self-contained English summary of our end-to-end $O(T)$ Flash SWA + $O(T \cdot M \cdot D)$ Triton episodic memory engine, Anchored Multi-Timescale Decay, 3-seed benchmarks, and explicit limitations, see [**`docs/TECHNICAL_REPORT_V0.2.md`**](docs/TECHNICAL_REPORT_V0.2.md) *(prior v0.1.0 snapshot preserved at [`docs/TECHNICAL_REPORT_V0.1.md`](docs/TECHNICAL_REPORT_V0.1.md))*.
 >
 > **必读声明**：在 2026-12-25 的全仓逐行代码与原始 JSON 审计后，我们识别出 Phase 1（`Domain 1–6`，`docs/01..14`）中存在多处基线不公平、评测混杂与单种子方差问题。所有已核实问题、代码行号与新的科研铁律均已完整公开于 [**`AUDIT_AND_RESET.md`**](AUDIT_AND_RESET.md)。
 
 ---
 
-## 当前主线成果：Phase 5（打穿 $O(T^2)$ 训练墙——指针间接块递推 $O(T \cdot M \cdot D)$ `dual_memory_otm`）
+## 当前主线成果：Phase 6（整机端到端 $O(T)$ Flash SWA + 锚定多尺度衰减 `dual_memory_otm_anchored`）
 
-继 Phase 4 奥卡姆剃刀消融发现自然语言上二元 `SWA + 有界内容覆写情景 KV`（`tri_memory_v2_no_scratch`）全面优于三元版后，Phase 5 构建了零 Python 循环 5-Kernel Triton 引擎 [`compact_ops.py`](src/ruleshift/public_bench/compact_ops.py) 与 [`CompactEpisodicV3Layer`](src/ruleshift/public_bench/models.py)（架构名 **`dual_memory_otm`**），将训练复杂度压至严格 **$O(T \cdot M \cdot D)$ FLOPs**、激活显存压至平直 **$O(T \cdot D + (T/C) \cdot M)$**，并实现与 $O(1)$ 流式推理的位级一致（重度淘汰最大误差 **`1.67e-6`**，7 梯度 CUDA 精度 `5.77e-7 ~ 2.81e-5`）。完整报告见 [**`docs/19_otm_compact_episodic_memory.md`**](docs/19_otm_compact_episodic_memory.md)，全部原始 JSON 位于 [`results/public_bench/`](results/public_bench/)。
+在 Phase 5 建成 5-Kernel 指针间接块递推 $O(T \cdot M \cdot D)$ 引擎 [`compact_ops.py`](src/ruleshift/public_bench/compact_ops.py) 的基础上，Phase 6 彻底扫清了第四/五轮外部代码审计指出的两道核心壁垒：
+1. **消除整机最后一块 $O(T^2)$ 掩码**：实现零 `[T, T]`、零原子加的 3-Kernel Triton Flash 滑动窗口注意力 [`swa_ops.py`](src/ruleshift/public_bench/swa_ops.py)（单层 `T=16384` 快 **`17.72×`**、降显存 **`31.99×`**），并公平接入全部含 SWA 的架构；全 6 层 18M 整机横跨 `T=512 → 8192`（`16×` 长度）峰值显存仅增 **`+6.0 MiB`**（`4954.0 → 4960.0 MiB`）。
+2. **锚定多尺度块衰减（`dual_memory_otm_anchored`）+ `weight_decay` 审计闭环**：在 `compact_ops.py` 融合分头块衰减 $\gamma_h$（第 8 路精确反传 `dGamma` 误差 `8.58e-6`，重度淘汰流式误差 **`1.91e-6`**），将末 25% 头硬锚定在 **$\gamma_h \equiv 1.0$**（无限期归档通道），其余 75% 头自由学习跨文档遗忘率；同时修复外部评审抓出的 `AdamW weight_decay=0.1` 误伤 4D `(1,H,1,1)` 标量参数 Bug（[`split_weight_decay_params`](src/ruleshift/public_bench/models.py)）。完整报告见 [**`docs/20_flash_swa_and_anchored_decay.md`**](docs/20_flash_swa_and_anchored_decay.md)，全部原始 JSON 位于 [`results/public_bench/`](results/public_bench/)。
 
 ### 核心 3 种子实测汇总（Tesla T4，FP16，`mean ± std`，100% 原始 JSON 提取）
 
-#### 1. $O(T \cdot M)$ 长度扩展律（Tesla T4，`C=32, M=256`，固定 `B·T = 8,192`）
+#### 1. 整机端到端 $O(T)$ 训练扩展律（Tesla T4，`W=64, C=32, M=256`，固定 `B·T = 8,192`，`T=16384` 为 `B=1`）
 
-| 序列长度 `T` (`B`) | 单层旧版 $O(T^2)$ 耗时 / 激活显存 | **单层新版 $O(T \cdot M)$ 耗时 / 激活显存** | 单层提速 | 全 18M 旧版 $O(T^2)$ 吞吐 | **全 18M `dual_memory_otm`** | 全 18M `gdn_fla_hybrid` / `RoPE` |
+| 序列长度 `T` (`B`) | 单层 Flash SWA vs 旧掩码 SDPA | 单层 $O(T\cdot M)$ vs 旧 $O(T^2)$ | 全 18M `RoPE` | 全 18M `gdn_fla_hybrid` | 全 18M 旧 $O(T^2)$ `v2_no_scratch` | **全 18M `dual_memory_otm_anchored`** |
 |---|---:|---:|---:|---:|---:|---:|
-| `T=512` (`B=16`) | `26.74 ms` / `135.9 MiB` | **`14.81 ms` / `136.9 MiB`** | `1.81×` | `40.4k/s` | `36.7k/s` | `46.2k/s` / `57.0k/s` |
-| `T=1024` (`B=8`) | `34.78 ms` / `154.0 MiB` | **`16.79 ms` / `137.0 MiB`** | `2.07×` | `31.8k/s` | **`32.5k/s`** (`1.02×`) | `44.7k/s` / `53.4k/s` |
-| `T=2048` (`B=4`) | `62.39 ms` / `190.4 MiB` | **`17.85 ms` / `137.0 MiB`** | `3.50×` | `22.4k/s` | **`29.4k/s`** (`1.31×`) | `40.2k/s` / `49.3k/s` |
-| `T=4096` (`B=2`) | `114.56 ms` / `263.9 MiB` | **`20.91 ms` / `137.0 MiB`** | `5.48×` | `14.5k/s` | **`26.1k/s`** (**`1.80×`**) | `34.0k/s` / `42.5k/s` |
-| **`T=8192` (`B=1`)** | `208.16 ms` / `414.0 MiB` | **`25.49 ms` / `137.0 MiB`** | **`8.17×`** | — | — | — |
+| `512` (`16`) | `8.02 vs 4.44 ms` / `44.1 MiB` | `15.00 vs 20.20 ms` / `136.9 MiB` | `55.4k` / `4920.2 MiB` | `44.0k` / `4906.2 MiB` | `40.0k` / `5010.2 MiB` | **`35.0k` / `4954.0 MiB`** |
+| `1024` (`8`) | `4.72 vs 5.00 ms` (`1.06×`) | `17.02 vs 34.64 ms` (`2.04×`) | `50.4k` / `4918.3 MiB` | `42.5k` / `4906.4 MiB` | `31.1k` / `5052.0 MiB` | **`32.1k` / `4955.0 MiB`** |
+| `2048` (`4`) | `3.98 vs 8.52 ms` (`2.14×`) | `18.21 vs 62.37 ms` (`3.43×`) | `48.9k` / `4919.4 MiB` | `43.2k` / `4906.7 MiB` | `23.8k` / `5137.6 MiB` | **`31.3k` / `4956.5 MiB`** |
+| `4096` (`2`) | `4.03 vs 17.76 ms` (`4.41×`) | `20.27 vs 114.90 ms` (`5.67×`) | `44.6k` / `4921.9 MiB` | `42.9k` / `4908.4 MiB` | `16.2k` / `5312.7 MiB` | **`29.9k` / `4957.0 MiB`** |
+| **`8192` (`1`)** | **`4.04 vs 38.31 ms` (`9.48×`, `16.1×` 显存)** | **`24.99 vs 206.38 ms` (`8.26×`, `137.0 MiB`)** | `36.4k` / `4928.5 MiB` | **`41.0k` / `4911.3 MiB`** | `10.2k` / `5668.8 MiB` | **`28.1k` / `4960.0 MiB`** (`+6.0 MiB`) |
+| **`16384` (`1`)** | **`8.52 vs 150.96 ms` (`17.72×`, `32.0×` 显存)** | — | — | — | — | — |
 
-#### 2. 收敛版真实英文 WikiText-103（`18M / non_emb≈5.15M`，`29.5M tok`，强制 `streaming=True, M=256`）+ 多模板 Passkey
+#### 2. 收敛版真实英文 WikiText-103（`18M / non_emb≈5.15M`，`29.5M tok`，`2400` 步，强制 `streaming=True, M=256`）+ 多模板 Passkey
 
 | 架构 | 2400 步实训吞吐 | `Val PPL@512` ↓ | `Val PPL@1024` ↓ | 见过 4 模板 Passkey `512 / 1k / 2k / 4k` | **未见过 2 模板** Passkey `512 / 1k / 2k / 4k` | `T=32K` 状态显存 *(`B=2`)*† |
 |---|---:|---:|---:|---|---|---:|
 | `transformer_rope` *(`StaticKVCache`, $O(T)$)* | `57.0k/s` | **`60.64 ± 1.47`** | `56.43 ± 1.83` | `100.0 / 85.4 / 19.8 / 0.0%` | `83.3 / 38.5 / 4.2 / 0.0%` | `608.9 MiB` |
 | `transformer_swa` *($O(1)$, $W=64$)* | `55.0k/s` | `65.69 ± 0.51` | `60.36 ± 0.55` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `37.0 MiB` |
 | `gdn_fla_hybrid` *($O(1)$)* | `46.6k/s`* | `65.05 ± 0.42` | `59.57 ± 0.71` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `36.3 MiB` |
-| `tri_memory` *(V1, 3-sys)* | `31.3k/s` | `63.24 ± 0.32` | `57.45 ± 0.67` | `100.0 / 100.0 / 100.0 / 99.0%` | `91.1 / 84.4 / 81.2 / 75.0%` | `39.3 MiB` |
-| `tri_memory_v2` *(Phase 3, 3-sys)* | `28.5k/s` | `62.89 ± 1.45` | `57.53 ± 1.65` | `100.0 / 100.0 / 100.0 / 100.0%` | `93.8 / 89.1 / 72.9 / 70.8%` | `39.3 MiB` |
 | `tri_memory_v2_no_scratch` *($O(T^2)$, 2-sys)* | `43.1k/s` | `61.73 ± 0.06` | `55.74 ± 0.29` | `100.0 / 100.0 / 100.0 / 99.0%` | `87.0 / 81.2 / 76.0 / 65.6%` | `39.3 MiB` |
-| **`dual_memory_otm`** *($O(T \cdot M)$, 2-sys)* | `36.7k/s` | **`61.86 ± 1.04`** | **`55.69 ± 1.44`** | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`91.1 / 91.1 / 85.4 / 77.1%`** | **`38.6 MiB`** *(C=32)* |
+| `dual_memory_otm` *($O(T)$, 全 $\gamma=1$)* | `36.7k/s` | `61.86 ± 1.04` | `55.69 ± 1.44` | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`91.1 / 91.1 / 85.4 / 77.1%`** | `38.55 MiB` *(C=32)* |
+| `dual_memory_otm_decay` *($O(T)$, 修复后 WD)* | `35.6k/s` | `61.86 ± 0.91` | `55.55 ± 1.33` | `100.0 / 100.0 / 84.4 / 60.4%` | `87.5 / 81.2 / 62.5 / 37.5%` | `38.55 MiB` *(C=32)* |
+| **`dual_memory_otm_anchored`** *($O(T)$, 25% 归档)* | `35.7k/s` | **`61.63 ± 0.70`** | **`55.32 ± 0.52`** | **`100.0 / 100.0 / 100.0 / 95.8%`** | `82.3 / 83.9 / 70.8 / 50.0%` | **`38.55 MiB`** *(C=32)* |
 
-*\*注：`gdn_fla_hybrid` 的 `46.6k/s` 为 `s=123, 777` 稳态实训吞吐（含 `s=42` 首次 `fla` autotune 的 3 种子均值为 `41.1k/s`）。†前 6 行 `T=32K` 状态显存来自 `public_vram_speed_v2_static_kv_profile.json`（流式分块 `C=64`）；`dual_memory_otm` 的 `38.55 MiB` 来自 `public_wikitext103_otm_t512_3seed.json`（流式分块 `C=32`）。*
+*\*注：`gdn_fla_hybrid` 的 `46.6k/s` 为 `s=123, 777` 稳态实训吞吐（含 `s=42` 首次 `fla` autotune 的 3 种子均值为 `41.1k/s`）。†前 4 行 `T=32K` 状态显存来自 `public_vram_speed_v2_static_kv_profile.json`（`C=64`）；后 3 行 `38.55 MiB` 来自对应 Phase 5/6 JSON（`C=32`）。*
 
-#### 3. 原生 `T=2048` 长上下文 WikiText-103 三臂对决（`M=256 = 8×` 训练期压缩，`B=6, 29.5M tok`, 3 种子）
+#### 3. 原生 `T=2048`（`8×` 压缩）5 臂 WikiText-103 + Passkey `2K..8K`（`B=6×2=12`, `1200` 步 = `29.5M tok`, 3 种子）
 
-| 架构 | 2400 步实训吞吐 | `Val PPL@2048` ↓ *(`8×` 压缩)* | `Val PPL@4096` ↓ *(`16×` 压缩)* | 逐种子 `PPL@2048` (`s=42, 123, 777`) |
-|---|---:|---:|---:|---|
-| `transformer_rope` *($O(T)$ KV)* | `50.4k/s` | **`72.71 ± 5.00`** | `68.95 ± 5.59` | `[77.65, 67.64, 72.84]` |
-| `gdn_fla_hybrid` *($O(1)$)* | `41.0k/s` | `72.85 ± 0.62` | **`67.36 ± 0.51`** | `[72.17, 73.00, 73.38]` |
-| **`dual_memory_otm`** *($O(T \cdot M)$)* | `30.2k/s` | `73.31 ± 1.70` | `68.04 ± 1.96` | `[75.24, 72.67, 72.03]` *(2/3 种子胜 GDN & RoPE)* |
+| 架构 | 实训吞吐 | `Val PPL@2048` ↓ | `Val PPL@4096` ↓ | 见过模板 `2K / 4K / 8K (32×M)` | 未见模板 `2K / 4K / 8K` |
+|---|---:|---:|---:|---|---|
+| `transformer_rope` *($O(T^2)$)* | `50.5k/s` | **`71.57 ± 0.97`** | `68.52 ± 1.10` | `33.3 / 20.8 / 0.0%` | `22.2 / 5.6 / 0.0%` |
+| `transformer_swa` *($O(T)$)* | `50.3k/s` | `73.51 ± 0.21` | `68.31 ± 0.46` | `0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0%` |
+| `gdn_fla_hybrid` *($O(T)$)* | `44.5k/s` | `72.45 ± 0.77` | **`67.39 ± 0.97`** | `0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0%` |
+| `dual_memory_otm_decay` *($O(T)$)* | `32.0k/s` | `74.46 ± 0.56` | `69.47 ± 0.54` | `66.7 / 63.9 / 51.4%` | `16.7 / 16.7 / 2.8%` |
+| **`dual_memory_otm_anchored`** *($O(T)$)* | `32.0k/s` | `73.29 ± 1.75` | `68.25 ± 1.54` | **`69.4 / 44.4 / 31.9%`** | **`41.7 / 26.4 / 19.4%`** |
 
 #### 4. 严格同配 `L=4, kv=32` 强制淘汰与零 `0`-Filler 捷径 MQAR / Overwrite（3 种子，`V=1024`）
 
@@ -54,11 +59,11 @@
 | `gdn_fla_hybrid` | `57.0 / 38.9 / 28.1%` | — | `30.3 / 6.3 / 1.5%` | `0.1 / 0.1%` |
 | `tri_memory` *(V1)* | `99.6 / 99.4 / 80.0%` | `57.7 / 41.0 / 31.1%` | `98.0 / 46.3 / 18.9%` | **`67.8`** / `21.7%` (`3.5%`) *(M=24: `18.1 / 5.7%`)* |
 | `tri_memory_v2` *(3-sys + $O(T^2)$ STE)* | **`99.6 / 95.2 / 92.0%`** | **`99.2 / 93.4 / 81.1%`** | **`99.3 / 86.6 / 43.6%`** *(M=32: **`92.5 / 67.2 / 36.3%`**)* | 课程 `0.35`: `64.7` / **`40.5%`** (`9.5%`) *(M=24: **`27.3 / 14.5%`**)* |
-| `dual_memory_otm` *(2-sys + 硬 Top-$M$)* | — | — | `100.0 / 38.9 / 15.7%` *(M=32: `16.5 / 7.6 / 3.5%`)* | — |
+| `dual_memory_otm*` *(2-sys + 硬 Top-$M$)* | — | — | `100.0 / 38.9 / 15.7%` *(M=32: `16.5 / 7.6 / 3.5%`)* | `0.12–0.15 / 0.11%` *(稀疏梯度鞍点卡死)* |
 
-- **Phase 5 核心结论与剩余边界**：(1) **单层算法墙已打穿**：`CompactEpisodicV3Layer` 在单层 `T=8192` 提速 **`8.17×`**（激活显存恒定 `137.0 MiB`）、全 18M `T=4096` 提速 **`1.80×`**，且在 `T=512` WT103 上零退化（`61.86 / 55.69`，3/3 种子胜 `gdn_fla_hybrid` `-3.19 / -3.88` PPL，`@1024` 略胜 `RoPE`，未见模板 Passkey `@4096 = 77.1%` 创新高）；(2) **诚实边界**：① **整机隐藏 $O(T^2)$ 掩码待修**：偶数层 `swa`（`GatedCausalAttention`）训练期仍构造 `bool[T, T]` 滑窗掩码（同步影响了 `dual_memory_otm` 与 `gdn_fla_hybrid` 在 `T=4096` 的 `+74..+100 MiB` 峰值显存增长），迈向 `T ≥ 16K` 训练前须换为真 $O(T \cdot W)$ FlashAttention / FlexAttention 滑窗核；② 原生 `T=2048`（`8×` 压缩跨多词条）下因缺乏跨文档自然时间衰减，`dual_memory_otm` 与 `gdn_fla_hybrid` 缠斗（2/3 种子胜出，均值 `73.31` vs `72.85`）；③ 极稀疏监督的硬 `random_filler` MQAR 暴露出硬指针 Top-$M$ 缺少 STE 梯度的问题（`38.9%` vs 三元 STE `86.6%`）；④ 下一步拟修掉 SWA `[T, T]` 掩码并加入零开销块级时间衰减标量 $\gamma_h$ 后，迈向 **`125M` FineWeb-Edu + RULER / BABILong** 正式规模对决。
+- **Phase 6 核心结论与诚实边界**：(1) **全模型端到端 $O(T)$ 已打通**：`swa_ops.py` + `compact_ops.py` 让 18M 整机横跨 `T=512 → 8192` 峰值显存仅增 `+6.0 MiB`；(2) **锚定多尺度衰减 `dual_memory_otm_anchored` 坐实帕累托优势**：在收敛版 WT103 `T=512` 上拿到修复后 $O(1)$ 最佳且最稳 PPL（`61.63±0.70 / 55.32±0.52`，3/3 种子胜 `gdn_fla_hybrid` `-3.42/-4.25` 且 `@1024` 3/3 胜 `RoPE` `-1.11`），同时守住 `Passkey@4096 = 95.8 ± 7.2%`（比无锚定 `decay` 高 `+35.4pp`、方差缩 `6×`）；(3) **诚实边界**：① 原生 `T=2048`（`1200` 步欠收敛 + `8×` 重压缩）下 `gdn_fla_hybrid` 在背景 PPL 上仍小胜 `0.84–0.86 PPL` 且快 `1.39×`（但 Passkey `2K..8K` 全 `0.0%`，而 `anchored/decay` 达 `69.4% / 51.4%@8K`）；② 极稀疏（`<4%`）硬 Overwrite 下无 STE 硬 Top-$M$ 停在 `0.1%`；③ `swa_ops.py` 在 `T=512` 尚未 autotune，略慢于掩码 SDPA；④ 下一步进入 **`125M × 2.5B` FineWeb-Edu（A100 等 Token + 等挂钟算力）+ RULER / BABILong** 正式规模验证。
 
-*(编年报告：Phase 2 初版公开基准 [`docs/15`](docs/15_fair_audit_and_public_benchmarks.md) · V2 理论预注册 [`docs/16`](docs/16_trimemory_theory_and_overflow_distillation.md) · Phase 3 V2 实测 [`docs/17`](docs/17_trimemory_v2_audit_and_results.md) · Phase 4 审计闭环与协同消融 [`docs/18`](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md) · **Phase 5 $O(T \cdot M)$ 紧凑情景引擎 [`docs/19`](docs/19_otm_compact_episodic_memory.md)**。)*
+*(编年报告：Phase 2 [`docs/15`](docs/15_fair_audit_and_public_benchmarks.md) · V2 理论 [`docs/16`](docs/16_trimemory_theory_and_overflow_distillation.md) · Phase 3 [`docs/17`](docs/17_trimemory_v2_audit_and_results.md) · Phase 4 [`docs/18`](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md) · Phase 5 [`docs/19`](docs/19_otm_compact_episodic_memory.md) · **Phase 6 端到端 $O(T)$ 与锚定衰减 [`docs/20`](docs/20_flash_swa_and_anchored_decay.md)** · **English Tech Note [`v0.2.0`](docs/TECHNICAL_REPORT_V0.2.md)**。)*
 
 
 ---

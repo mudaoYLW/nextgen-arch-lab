@@ -1,0 +1,1063 @@
+{
+  "config": {
+    "models": "transformer_rope,transformer_swa,gdn_fla_hybrid,dual_memory_otm_decay,dual_memory_otm_anchored",
+    "cache_dir": "/content/wt103_cache",
+    "d_model": 256,
+    "n_layers": 6,
+    "n_heads": 4,
+    "window_size": 64,
+    "chunk_size": 32,
+    "epi_bank_size": 256,
+    "seq_len": 2048,
+    "steps": 1200,
+    "passkey_sft_steps": 600,
+    "multi_template_passkey": true,
+    "batch_size": 6,
+    "grad_accum": 2,
+    "lr": 0.0015,
+    "seeds": "42,123,777",
+    "eval_batches": 12,
+    "passkey_lengths": "2048,4096,8192",
+    "profile_lengths": "",
+    "no_compile": true,
+    "no_bf16": false,
+    "resume": true,
+    "device": "auto",
+    "out": "/content/p6_out/public_wikitext103_p6_t2048_5arm_3seed.json"
+  },
+  "results": [
+    {
+      "arch": "transformer_rope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 42,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 583.5,
+      "pretrain_tok_per_s": 50542.2,
+      "metrics": {
+        "val_ppl_2048": 72.34410563910296,
+        "val_ppl_4096_stream": 69.45400952033597,
+        "passkey_2048_exact": 1.0,
+        "passkey_2048_digit": 1.0,
+        "passkey_4096_exact": 0.625,
+        "passkey_4096_digit": 0.8666666666666667,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.175,
+        "passkey_unseen_2048_exact": 0.6666666666666666,
+        "passkey_unseen_2048_digit": 0.9333333333333333,
+        "passkey_unseen_4096_exact": 0.16666666666666666,
+        "passkey_unseen_4096_digit": 0.5333333333333333,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.075
+      },
+      "profile": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "transformer_swa",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 42,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 589.6,
+      "pretrain_tok_per_s": 50020.1,
+      "metrics": {
+        "val_ppl_2048": 73.49870458455874,
+        "val_ppl_4096_stream": 68.29378221231693,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.10833333333333334,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.08333333333333333,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.13333333333333333,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.08333333333333333,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.1,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.08333333333333333
+      },
+      "profile": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "gdn_fla_hybrid",
+      "params_total": 18033496,
+      "params_non_emb": 5155672,
+      "seed": 42,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 662.1,
+      "pretrain_tok_per_s": 44544.9,
+      "metrics": {
+        "val_ppl_2048": 71.64937738169128,
+        "val_ppl_4096_stream": 66.53721243884962,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.13333333333333333,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.09166666666666666,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.11666666666666667,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.10833333333333334,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.10833333333333334,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.1
+      },
+      "profile": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "dual_memory_otm_decay",
+      "params_total": 18021064,
+      "params_non_emb": 5143240,
+      "seed": 42,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 924.1,
+      "pretrain_tok_per_s": 31914.1,
+      "metrics": {
+        "val_ppl_2048": 73.82565995702178,
+        "val_ppl_4096_stream": 68.9910391688221,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.25833333333333336,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.25,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.325,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.125,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.06666666666666667,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.03333333333333333
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {
+        "layer_1": [
+          0.93085,
+          0.97649,
+          0.99103,
+          0.99715
+        ],
+        "layer_3": [
+          0.93585,
+          0.97525,
+          0.99228,
+          0.99746
+        ],
+        "layer_5": [
+          0.92366,
+          0.97374,
+          0.99179,
+          0.99743
+        ]
+      },
+      "learned_chunk_decay_post_sft": {
+        "layer_1": [
+          0.93149,
+          0.97687,
+          0.99051,
+          0.99722
+        ],
+        "layer_3": [
+          0.93939,
+          0.97525,
+          0.99232,
+          0.99746
+        ],
+        "layer_5": [
+          0.92321,
+          0.97433,
+          0.99175,
+          0.99739
+        ]
+      },
+      "learned_chunk_decay": {
+        "layer_1": [
+          0.93149,
+          0.97687,
+          0.99051,
+          0.99722
+        ],
+        "layer_3": [
+          0.93939,
+          0.97525,
+          0.99232,
+          0.99746
+        ],
+        "layer_5": [
+          0.92321,
+          0.97433,
+          0.99175,
+          0.99739
+        ]
+      }
+    },
+    {
+      "arch": "dual_memory_otm_anchored",
+      "params_total": 18021064,
+      "params_non_emb": 5143240,
+      "seed": 42,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 923.3,
+      "pretrain_tok_per_s": 31942.0,
+      "metrics": {
+        "val_ppl_2048": 71.32847185691969,
+        "val_ppl_4096_stream": 66.59221171754346,
+        "passkey_2048_exact": 0.2916666666666667,
+        "passkey_2048_digit": 0.7833333333333333,
+        "passkey_4096_exact": 0.041666666666666664,
+        "passkey_4096_digit": 0.5333333333333333,
+        "passkey_8192_exact": 0.041666666666666664,
+        "passkey_8192_digit": 0.225,
+        "passkey_unseen_2048_exact": 0.08333333333333333,
+        "passkey_unseen_2048_digit": 0.5166666666666667,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.25833333333333336,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.16666666666666666
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {
+        "layer_1": [
+          0.915,
+          0.96831,
+          0.98766,
+          1.0
+        ],
+        "layer_3": [
+          0.92339,
+          0.96866,
+          0.98814,
+          1.0
+        ],
+        "layer_5": [
+          0.89484,
+          0.96571,
+          0.98784,
+          1.0
+        ]
+      },
+      "learned_chunk_decay_post_sft": {
+        "layer_1": [
+          0.91597,
+          0.96856,
+          0.98737,
+          1.0
+        ],
+        "layer_3": [
+          0.9354,
+          0.97015,
+          0.98826,
+          1.0
+        ],
+        "layer_5": [
+          0.89338,
+          0.96567,
+          0.98775,
+          1.0
+        ]
+      },
+      "learned_chunk_decay": {
+        "layer_1": [
+          0.91597,
+          0.96856,
+          0.98737,
+          1.0
+        ],
+        "layer_3": [
+          0.9354,
+          0.97015,
+          0.98826,
+          1.0
+        ],
+        "layer_5": [
+          0.89338,
+          0.96567,
+          0.98775,
+          1.0
+        ]
+      }
+    },
+    {
+      "arch": "transformer_rope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 123,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 583.4,
+      "pretrain_tok_per_s": 50552.4,
+      "metrics": {
+        "val_ppl_2048": 71.89720196654976,
+        "val_ppl_4096_stream": 68.80669441633299,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.05,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.1,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.125,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.075,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.14166666666666666,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.125
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {},
+      "learned_chunk_decay_post_sft": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "transformer_swa",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 123,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 585.0,
+      "pretrain_tok_per_s": 50409.5,
+      "metrics": {
+        "val_ppl_2048": 73.72482977715276,
+        "val_ppl_4096_stream": 68.77659638080462,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.058333333333333334,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.14166666666666666,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.13333333333333333,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.08333333333333333,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.125,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.058333333333333334
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {},
+      "learned_chunk_decay_post_sft": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "gdn_fla_hybrid",
+      "params_total": 18033496,
+      "params_non_emb": 5155672,
+      "seed": 123,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 663.3,
+      "pretrain_tok_per_s": 44458.1,
+      "metrics": {
+        "val_ppl_2048": 73.18850270315242,
+        "val_ppl_4096_stream": 68.43927824957998,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.075,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.13333333333333333,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.14166666666666666,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.1,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.10833333333333334,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.09166666666666666
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {},
+      "learned_chunk_decay_post_sft": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "dual_memory_otm_decay",
+      "params_total": 18021064,
+      "params_non_emb": 5143240,
+      "seed": 123,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 922.5,
+      "pretrain_tok_per_s": 31969.7,
+      "metrics": {
+        "val_ppl_2048": 74.88608678993627,
+        "val_ppl_4096_stream": 70.05126364986701,
+        "passkey_2048_exact": 1.0,
+        "passkey_2048_digit": 1.0,
+        "passkey_4096_exact": 0.9166666666666666,
+        "passkey_4096_digit": 0.9833333333333333,
+        "passkey_8192_exact": 0.5416666666666666,
+        "passkey_8192_digit": 0.7,
+        "passkey_unseen_2048_exact": 0.4583333333333333,
+        "passkey_unseen_2048_digit": 0.875,
+        "passkey_unseen_4096_exact": 0.5,
+        "passkey_unseen_4096_digit": 0.875,
+        "passkey_unseen_8192_exact": 0.08333333333333333,
+        "passkey_unseen_8192_digit": 0.4166666666666667
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {
+        "layer_1": [
+          0.92831,
+          0.97511,
+          0.99159,
+          0.99721
+        ],
+        "layer_3": [
+          0.94032,
+          0.97325,
+          0.9911,
+          0.99754
+        ],
+        "layer_5": [
+          0.9235,
+          0.9747,
+          0.9915,
+          0.99742
+        ]
+      },
+      "learned_chunk_decay_post_sft": {
+        "layer_1": [
+          0.92816,
+          0.97518,
+          0.99135,
+          0.99695
+        ],
+        "layer_3": [
+          0.94227,
+          0.97293,
+          0.99124,
+          0.99753
+        ],
+        "layer_5": [
+          0.92418,
+          0.9743,
+          0.99137,
+          0.99738
+        ]
+      },
+      "learned_chunk_decay": {
+        "layer_1": [
+          0.92816,
+          0.97518,
+          0.99135,
+          0.99695
+        ],
+        "layer_3": [
+          0.94227,
+          0.97293,
+          0.99124,
+          0.99753
+        ],
+        "layer_5": [
+          0.92418,
+          0.9743,
+          0.99137,
+          0.99738
+        ]
+      }
+    },
+    {
+      "arch": "dual_memory_otm_anchored",
+      "params_total": 18021064,
+      "params_non_emb": 5143240,
+      "seed": 123,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 922.8,
+      "pretrain_tok_per_s": 31959.3,
+      "metrics": {
+        "val_ppl_2048": 74.68660374922028,
+        "val_ppl_4096_stream": 69.63129293423916,
+        "passkey_2048_exact": 0.7916666666666666,
+        "passkey_2048_digit": 0.8083333333333333,
+        "passkey_4096_exact": 0.2916666666666667,
+        "passkey_4096_digit": 0.35833333333333334,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.125,
+        "passkey_unseen_2048_exact": 0.25,
+        "passkey_unseen_2048_digit": 0.7583333333333333,
+        "passkey_unseen_4096_exact": 0.08333333333333333,
+        "passkey_unseen_4096_digit": 0.24166666666666667,
+        "passkey_unseen_8192_exact": 0.041666666666666664,
+        "passkey_unseen_8192_digit": 0.15833333333333333
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {
+        "layer_1": [
+          0.91749,
+          0.97179,
+          0.98883,
+          1.0
+        ],
+        "layer_3": [
+          0.91915,
+          0.96264,
+          0.9885,
+          1.0
+        ],
+        "layer_5": [
+          0.89655,
+          0.96455,
+          0.98884,
+          1.0
+        ]
+      },
+      "learned_chunk_decay_post_sft": {
+        "layer_1": [
+          0.9189,
+          0.972,
+          0.98878,
+          1.0
+        ],
+        "layer_3": [
+          0.92444,
+          0.96585,
+          0.98838,
+          1.0
+        ],
+        "layer_5": [
+          0.89686,
+          0.96451,
+          0.98876,
+          1.0
+        ]
+      },
+      "learned_chunk_decay": {
+        "layer_1": [
+          0.9189,
+          0.972,
+          0.98878,
+          1.0
+        ],
+        "layer_3": [
+          0.92444,
+          0.96585,
+          0.98838,
+          1.0
+        ],
+        "layer_5": [
+          0.89686,
+          0.96451,
+          0.98876,
+          1.0
+        ]
+      }
+    },
+    {
+      "arch": "transformer_rope",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 777,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 583.8,
+      "pretrain_tok_per_s": 50514.3,
+      "metrics": {
+        "val_ppl_2048": 70.47909760635908,
+        "val_ppl_4096_stream": 67.30486990869683,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.125,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.058333333333333334,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.125,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.09166666666666666,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.11666666666666667,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.08333333333333333
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {},
+      "learned_chunk_decay_post_sft": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "transformer_swa",
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "seed": 777,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 585.0,
+      "pretrain_tok_per_s": 50410.0,
+      "metrics": {
+        "val_ppl_2048": 73.31280786136105,
+        "val_ppl_4096_stream": 67.85554134713543,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.125,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.058333333333333334,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.11666666666666667,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.09166666666666666,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.1,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.10833333333333334
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {},
+      "learned_chunk_decay_post_sft": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "gdn_fla_hybrid",
+      "params_total": 18033496,
+      "params_non_emb": 5155672,
+      "seed": 777,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 663.1,
+      "pretrain_tok_per_s": 44475.8,
+      "metrics": {
+        "val_ppl_2048": 72.50296304400266,
+        "val_ppl_4096_stream": 67.20186816798793,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.125,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.058333333333333334,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.11666666666666667,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.10833333333333334,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.10833333333333334,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.09166666666666666
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {},
+      "learned_chunk_decay_post_sft": {},
+      "learned_chunk_decay": {}
+    },
+    {
+      "arch": "dual_memory_otm_decay",
+      "params_total": 18021064,
+      "params_non_emb": 5143240,
+      "seed": 777,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 922.4,
+      "pretrain_tok_per_s": 31970.8,
+      "metrics": {
+        "val_ppl_2048": 74.67395812435463,
+        "val_ppl_4096_stream": 69.36486460525559,
+        "passkey_2048_exact": 1.0,
+        "passkey_2048_digit": 1.0,
+        "passkey_4096_exact": 1.0,
+        "passkey_4096_digit": 1.0,
+        "passkey_8192_exact": 1.0,
+        "passkey_8192_digit": 1.0,
+        "passkey_unseen_2048_exact": 0.041666666666666664,
+        "passkey_unseen_2048_digit": 0.425,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.4666666666666667,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.425
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {
+        "layer_1": [
+          0.93119,
+          0.9758,
+          0.99156,
+          0.99734
+        ],
+        "layer_3": [
+          0.93699,
+          0.97772,
+          0.99096,
+          0.99713
+        ],
+        "layer_5": [
+          0.92116,
+          0.97384,
+          0.99185,
+          0.99741
+        ]
+      },
+      "learned_chunk_decay_post_sft": {
+        "layer_1": [
+          0.93286,
+          0.97472,
+          0.99144,
+          0.9973
+        ],
+        "layer_3": [
+          0.94034,
+          0.9777,
+          0.99083,
+          0.99709
+        ],
+        "layer_5": [
+          0.92108,
+          0.97388,
+          0.99211,
+          0.99739
+        ]
+      },
+      "learned_chunk_decay": {
+        "layer_1": [
+          0.93286,
+          0.97472,
+          0.99144,
+          0.9973
+        ],
+        "layer_3": [
+          0.94034,
+          0.9777,
+          0.99083,
+          0.99709
+        ],
+        "layer_5": [
+          0.92108,
+          0.97388,
+          0.99211,
+          0.99739
+        ]
+      }
+    },
+    {
+      "arch": "dual_memory_otm_anchored",
+      "params_total": 18021064,
+      "params_non_emb": 5143240,
+      "seed": 777,
+      "steps": 1200,
+      "grad_accum": 2,
+      "passkey_sft_steps": 600,
+      "tokens_seen": 29491200,
+      "pretrain_s": 920.2,
+      "pretrain_tok_per_s": 32048.2,
+      "metrics": {
+        "val_ppl_2048": 73.84102171792534,
+        "val_ppl_4096_stream": 68.53154341911045,
+        "passkey_2048_exact": 1.0,
+        "passkey_2048_digit": 1.0,
+        "passkey_4096_exact": 1.0,
+        "passkey_4096_digit": 1.0,
+        "passkey_8192_exact": 0.9166666666666666,
+        "passkey_8192_digit": 0.975,
+        "passkey_unseen_2048_exact": 0.9166666666666666,
+        "passkey_unseen_2048_digit": 0.9833333333333333,
+        "passkey_unseen_4096_exact": 0.7083333333333334,
+        "passkey_unseen_4096_digit": 0.9166666666666666,
+        "passkey_unseen_8192_exact": 0.5416666666666666,
+        "passkey_unseen_8192_digit": 0.85
+      },
+      "profile": {},
+      "learned_chunk_decay_pretrain": {
+        "layer_1": [
+          0.9106,
+          0.96994,
+          0.98878,
+          1.0
+        ],
+        "layer_3": [
+          0.91767,
+          0.96781,
+          0.98744,
+          1.0
+        ],
+        "layer_5": [
+          0.89655,
+          0.96487,
+          0.98866,
+          1.0
+        ]
+      },
+      "learned_chunk_decay_post_sft": {
+        "layer_1": [
+          0.91051,
+          0.97001,
+          0.98848,
+          1.0
+        ],
+        "layer_3": [
+          0.92144,
+          0.97017,
+          0.98744,
+          1.0
+        ],
+        "layer_5": [
+          0.89638,
+          0.96451,
+          0.98842,
+          1.0
+        ]
+      },
+      "learned_chunk_decay": {
+        "layer_1": [
+          0.91051,
+          0.97001,
+          0.98848,
+          1.0
+        ],
+        "layer_3": [
+          0.92144,
+          0.97017,
+          0.98744,
+          1.0
+        ],
+        "layer_5": [
+          0.89638,
+          0.96451,
+          0.98842,
+          1.0
+        ]
+      }
+    }
+  ],
+  "summary_by_arch": {
+    "transformer_rope": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "mean": {
+        "val_ppl_2048": 71.57346840400392,
+        "val_ppl_4096_stream": 68.52185794845526,
+        "passkey_2048_exact": 0.3333333333333333,
+        "passkey_2048_digit": 0.39166666666666666,
+        "passkey_4096_exact": 0.20833333333333334,
+        "passkey_4096_digit": 0.3416666666666666,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.14166666666666666,
+        "passkey_unseen_2048_exact": 0.2222222222222222,
+        "passkey_unseen_2048_digit": 0.36666666666666664,
+        "passkey_unseen_4096_exact": 0.05555555555555555,
+        "passkey_unseen_4096_digit": 0.2638888888888889,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.09444444444444444
+      },
+      "std": {
+        "val_ppl_2048": 0.9737383145325879,
+        "val_ppl_4096_stream": 1.1025194454765435,
+        "passkey_2048_exact": 0.5773502691896258,
+        "passkey_2048_digit": 0.5281650625830275,
+        "passkey_4096_exact": 0.3608439182435161,
+        "passkey_4096_digit": 0.4551403934807125,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.02886751345948128,
+        "passkey_unseen_2048_exact": 0.3849001794597505,
+        "passkey_unseen_2048_digit": 0.49081847742090734,
+        "passkey_unseen_4096_exact": 0.09622504486493763,
+        "passkey_unseen_4096_digit": 0.2336802975894234,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.026787918780535987
+      },
+      "profile": {}
+    },
+    "transformer_swa": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18018304,
+      "params_non_emb": 5140480,
+      "mean": {
+        "val_ppl_2048": 73.51211407435751,
+        "val_ppl_4096_stream": 68.30863998008566,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.09722222222222222,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.09444444444444444,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.12777777777777777,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.0861111111111111,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.10833333333333334,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.08333333333333333
+      },
+      "std": {
+        "val_ppl_2048": 0.20633801294396975,
+        "val_ppl_4096_stream": 0.4607072375263284,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.034694433324435545,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.042763345328724035,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.00962250448649376,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.00481125224324688,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.01443375672974064,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.025
+      },
+      "profile": {}
+    },
+    "gdn_fla_hybrid": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18033496,
+      "params_non_emb": 5155672,
+      "mean": {
+        "val_ppl_2048": 72.44694770961546,
+        "val_ppl_4096_stream": 67.39278628547251,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.1111111111111111,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.09444444444444444,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.125,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.10555555555555556,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.10833333333333334,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.09444444444444444
+      },
+      "std": {
+        "val_ppl_2048": 0.7710901225249865,
+        "val_ppl_4096_stream": 0.9652983387405325,
+        "passkey_2048_exact": 0.0,
+        "passkey_2048_digit": 0.031549490810001524,
+        "passkey_4096_exact": 0.0,
+        "passkey_4096_digit": 0.03757708127352412,
+        "passkey_8192_exact": 0.0,
+        "passkey_8192_digit": 0.01443375672974064,
+        "passkey_unseen_2048_exact": 0.0,
+        "passkey_unseen_2048_digit": 0.00481125224324688,
+        "passkey_unseen_4096_exact": 0.0,
+        "passkey_unseen_4096_digit": 0.0,
+        "passkey_unseen_8192_exact": 0.0,
+        "passkey_unseen_8192_digit": 0.004811252243246889
+      },
+      "profile": {}
+    },
+    "dual_memory_otm_decay": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18021064,
+      "params_non_emb": 5143240,
+      "mean": {
+        "val_ppl_2048": 74.46190162377088,
+        "val_ppl_4096_stream": 69.46905580798158,
+        "passkey_2048_exact": 0.6666666666666666,
+        "passkey_2048_digit": 0.7527777777777778,
+        "passkey_4096_exact": 0.6388888888888888,
+        "passkey_4096_digit": 0.7444444444444445,
+        "passkey_8192_exact": 0.5138888888888888,
+        "passkey_8192_digit": 0.6749999999999999,
+        "passkey_unseen_2048_exact": 0.16666666666666666,
+        "passkey_unseen_2048_digit": 0.47500000000000003,
+        "passkey_unseen_4096_exact": 0.16666666666666666,
+        "passkey_unseen_4096_digit": 0.4694444444444444,
+        "passkey_unseen_8192_exact": 0.027777777777777776,
+        "passkey_unseen_8192_digit": 0.2916666666666667
+      },
+      "std": {
+        "val_ppl_2048": 0.5611169544498957,
+        "val_ppl_4096_stream": 0.5377367781692567,
+        "passkey_2048_exact": 0.5773502691896258,
+        "passkey_2048_digit": 0.42820144964897244,
+        "passkey_4096_exact": 0.5548606765399494,
+        "passkey_4096_digit": 0.42828253049351184,
+        "passkey_8192_exact": 0.5005783691927805,
+        "passkey_8192_digit": 0.33819373146171705,
+        "passkey_unseen_2048_exact": 0.2534484387624258,
+        "passkey_unseen_2048_digit": 0.37749172176353746,
+        "passkey_unseen_4096_exact": 0.2886751345948129,
+        "passkey_unseen_4096_digit": 0.404173825824337,
+        "passkey_unseen_8192_exact": 0.048112522432468816,
+        "passkey_unseen_8192_digit": 0.22376202636829254
+      },
+      "profile": {}
+    },
+    "dual_memory_otm_anchored": {
+      "n_seeds": 3,
+      "seeds": [
+        42,
+        123,
+        777
+      ],
+      "params_total": 18021064,
+      "params_non_emb": 5143240,
+      "mean": {
+        "val_ppl_2048": 73.28536577468844,
+        "val_ppl_4096_stream": 68.25168269029768,
+        "passkey_2048_exact": 0.6944444444444443,
+        "passkey_2048_digit": 0.8638888888888889,
+        "passkey_4096_exact": 0.4444444444444445,
+        "passkey_4096_digit": 0.6305555555555555,
+        "passkey_8192_exact": 0.3194444444444444,
+        "passkey_8192_digit": 0.44166666666666665,
+        "passkey_unseen_2048_exact": 0.4166666666666667,
+        "passkey_unseen_2048_digit": 0.7527777777777778,
+        "passkey_unseen_4096_exact": 0.2638888888888889,
+        "passkey_unseen_4096_digit": 0.47222222222222215,
+        "passkey_unseen_8192_exact": 0.19444444444444442,
+        "passkey_unseen_8192_digit": 0.3916666666666666
+      },
+      "std": {
+        "val_ppl_2048": 1.7466618439075314,
+        "val_ppl_4096_stream": 1.5387479264216244,
+        "passkey_2048_exact": 0.36403728950225434,
+        "passkey_2048_digit": 0.1185366016297326,
+        "passkey_4096_exact": 0.4970980602270356,
+        "passkey_4096_digit": 0.3316973743461774,
+        "passkey_8192_exact": 0.5176290320440061,
+        "passkey_8192_digit": 0.46457866215887844,
+        "passkey_unseen_2048_exact": 0.4409585518440984,
+        "passkey_unseen_2048_digit": 0.23338293123661072,
+        "passkey_unseen_4096_exact": 0.38714888513239876,
+        "passkey_unseen_4096_digit": 0.3849903798701892,
+        "passkey_unseen_8192_exact": 0.3014240890862598,
+        "passkey_unseen_8192_digit": 0.39695017879381844
+      },
+      "profile": {}
+    }
+  }
+}
