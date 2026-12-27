@@ -339,6 +339,12 @@ def train_and_eval_text_lm_arm(
             model, lengths=profile_lengths, batch_size=2, device=device, use_bf16=use_bf16
         )
 
+    learned_decay: dict[str, list[float]] = {}
+    for li, blk in enumerate(model.blocks):
+        if hasattr(blk.mixer, "epi_decay_logit") and blk.mixer.epi_decay_logit is not None:
+            g_vals = torch.sigmoid(blk.mixer.epi_decay_logit.detach()).reshape(-1).cpu().tolist()
+            learned_decay[f"layer_{li}"] = [round(float(x), 5) for x in g_vals]
+
     res = {
         "arch": arch,
         "params_total": n_params_total,
@@ -352,6 +358,7 @@ def train_and_eval_text_lm_arm(
         "pretrain_tok_per_s": round((steps * batch_size * grad_accum * seq_len) / max(1e-6, pretrain_s), 1),
         "metrics": metrics,
         "profile": profile,
+        "learned_chunk_decay": learned_decay,
     }
     pk_str = " | ".join(f"{k}={v*100:4.1f}%" for k, v in metrics.items() if k.startswith("passkey_") and k.endswith("_exact"))
     print(
