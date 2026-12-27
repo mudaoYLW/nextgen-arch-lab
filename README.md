@@ -24,7 +24,7 @@
 
 #### 2. 收敛版真实英文 WikiText-103（`18M / non_emb≈5.15M`，`29.5M tok`，强制 `streaming=True, M=256`）+ 多模板 Passkey
 
-| 架构 | 2400 步实训吞吐 | `Val PPL@512` ↓ | `Val PPL@1024` ↓ | 见过 4 模板 Passkey `512 / 1k / 2k / 4k` | **未见过 2 模板** Passkey `512 / 1k / 2k / 4k` | `T=32K` 状态显存 *(`B=2`)* |
+| 架构 | 2400 步实训吞吐 | `Val PPL@512` ↓ | `Val PPL@1024` ↓ | 见过 4 模板 Passkey `512 / 1k / 2k / 4k` | **未见过 2 模板** Passkey `512 / 1k / 2k / 4k` | `T=32K` 状态显存 *(`B=2`)*† |
 |---|---:|---:|---:|---|---|---:|
 | `transformer_rope` *(`StaticKVCache`, $O(T)$)* | `57.0k/s` | **`60.64 ± 1.47`** | `56.43 ± 1.83` | `100.0 / 85.4 / 19.8 / 0.0%` | `83.3 / 38.5 / 4.2 / 0.0%` | `608.9 MiB` |
 | `transformer_swa` *($O(1)$, $W=64$)* | `55.0k/s` | `65.69 ± 0.51` | `60.36 ± 0.55` | `0.0 / 0.0 / 0.0 / 0.0%` | `0.0 / 0.0 / 0.0 / 0.0%` | `37.0 MiB` |
@@ -32,7 +32,9 @@
 | `tri_memory` *(V1, 3-sys)* | `31.3k/s` | `63.24 ± 0.32` | `57.45 ± 0.67` | `100.0 / 100.0 / 100.0 / 99.0%` | `91.1 / 84.4 / 81.2 / 75.0%` | `39.3 MiB` |
 | `tri_memory_v2` *(Phase 3, 3-sys)* | `28.5k/s` | `62.89 ± 1.45` | `57.53 ± 1.65` | `100.0 / 100.0 / 100.0 / 100.0%` | `93.8 / 89.1 / 72.9 / 70.8%` | `39.3 MiB` |
 | `tri_memory_v2_no_scratch` *($O(T^2)$, 2-sys)* | `43.1k/s` | `61.73 ± 0.06` | `55.74 ± 0.29` | `100.0 / 100.0 / 100.0 / 99.0%` | `87.0 / 81.2 / 76.0 / 65.6%` | `39.3 MiB` |
-| **`dual_memory_otm`** *($O(T \cdot M)$, 2-sys)* | `36.7k/s` | **`61.86 ± 1.04`** | **`55.69 ± 1.44`** | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`91.1 / 91.1 / 85.4 / 77.1%`** | **`38.6 MiB`** |
+| **`dual_memory_otm`** *($O(T \cdot M)$, 2-sys)* | `36.7k/s` | **`61.86 ± 1.04`** | **`55.69 ± 1.44`** | **`100.0 / 100.0 / 100.0 / 100.0%`** | **`91.1 / 91.1 / 85.4 / 77.1%`** | **`38.6 MiB`** *(C=32)* |
+
+*\*注：`gdn_fla_hybrid` 的 `46.6k/s` 为 `s=123, 777` 稳态实训吞吐（含 `s=42` 首次 `fla` autotune 的 3 种子均值为 `41.1k/s`）。†前 6 行 `T=32K` 状态显存来自 `public_vram_speed_v2_static_kv_profile.json`（流式分块 `C=64`）；`dual_memory_otm` 的 `38.55 MiB` 来自 `public_wikitext103_otm_t512_3seed.json`（流式分块 `C=32`）。*
 
 #### 3. 原生 `T=2048` 长上下文 WikiText-103 三臂对决（`M=256 = 8×` 训练期压缩，`B=6, 29.5M tok`, 3 种子）
 
@@ -52,7 +54,7 @@
 | `tri_memory_v2` *(3-sys + $O(T^2)$ STE)* | **`99.6 / 95.2 / 92.0%`** | **`99.2 / 93.4 / 81.1%`** | **`99.3 / 86.6 / 43.6%`** *(M=32: **`92.5 / 67.2 / 36.3%`**)* | 课程 `0.35`: `64.7` / **`40.5%`** (`9.5%`) *(M=24: **`27.3 / 14.5%`**)* |
 | `dual_memory_otm` *(2-sys + 硬 Top-$M$)* | — | — | `100.0 / 38.9 / 15.7%` *(M=32: `16.5 / 7.6 / 3.5%`)* | — |
 
-- **Phase 5 核心结论与剩余边界**：(1) **算法墙已打穿**：`dual_memory_otm` 在单层 `T=8192` 提速 **`8.17×`**（激活显存恒定 `137.0 MiB`）、全 18M `T=4096` 提速 **`1.80×`**，且在 `T=512` WT103 上零退化（`61.86 / 55.69`，3/3 种子胜 `gdn_fla_hybrid` `-3.19 / -3.88` PPL，`@1024` 略胜 `RoPE`，未见模板 Passkey `@4096 = 77.1%` 创新高）；(2) **诚实边界**：① 原生 `T=2048`（`8×` 压缩跨多词条）下因缺乏跨文档自然时间衰减，`dual_memory_otm` 与 `gdn_fla_hybrid` 缠斗（2/3 种子胜出，均值 `73.31` vs `72.85`）；② 极稀疏监督的硬 `random_filler` MQAR 暴露出硬指针 Top-$M$ 缺少 STE 梯度的问题（`38.9%` vs 三元 STE `86.6%`）；③ 下一步拟加入零开销块级时间衰减标量 $\gamma_h$ 后，直接迈向 **`125M` FineWeb-Edu + RULER / BABILong** 规模对决。
+- **Phase 5 核心结论与剩余边界**：(1) **单层算法墙已打穿**：`CompactEpisodicV3Layer` 在单层 `T=8192` 提速 **`8.17×`**（激活显存恒定 `137.0 MiB`）、全 18M `T=4096` 提速 **`1.80×`**，且在 `T=512` WT103 上零退化（`61.86 / 55.69`，3/3 种子胜 `gdn_fla_hybrid` `-3.19 / -3.88` PPL，`@1024` 略胜 `RoPE`，未见模板 Passkey `@4096 = 77.1%` 创新高）；(2) **诚实边界**：① **整机隐藏 $O(T^2)$ 掩码待修**：偶数层 `swa`（`GatedCausalAttention`）训练期仍构造 `bool[T, T]` 滑窗掩码（同步影响了 `dual_memory_otm` 与 `gdn_fla_hybrid` 在 `T=4096` 的 `+74..+100 MiB` 峰值显存增长），迈向 `T ≥ 16K` 训练前须换为真 $O(T \cdot W)$ FlashAttention / FlexAttention 滑窗核；② 原生 `T=2048`（`8×` 压缩跨多词条）下因缺乏跨文档自然时间衰减，`dual_memory_otm` 与 `gdn_fla_hybrid` 缠斗（2/3 种子胜出，均值 `73.31` vs `72.85`）；③ 极稀疏监督的硬 `random_filler` MQAR 暴露出硬指针 Top-$M$ 缺少 STE 梯度的问题（`38.9%` vs 三元 STE `86.6%`）；④ 下一步拟修掉 SWA `[T, T]` 掩码并加入零开销块级时间衰减标量 $\gamma_h$ 后，迈向 **`125M` FineWeb-Edu + RULER / BABILong** 正式规模对决。
 
 *(编年报告：Phase 2 初版公开基准 [`docs/15`](docs/15_fair_audit_and_public_benchmarks.md) · V2 理论预注册 [`docs/16`](docs/16_trimemory_theory_and_overflow_distillation.md) · Phase 3 V2 实测 [`docs/17`](docs/17_trimemory_v2_audit_and_results.md) · Phase 4 审计闭环与协同消融 [`docs/18`](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md) · **Phase 5 $O(T \cdot M)$ 紧凑情景引擎 [`docs/19`](docs/19_otm_compact_episodic_memory.md)**。)*
 
@@ -127,9 +129,12 @@ STS2_GAME_VERSION=v0.111.0 PYTHONPATH=/path/to/spire-mentor/sts2-pycli/python:sr
 
 ---
 
-## 开源协议与引用（License & Citation）
+## 开源协议、版权声明与引用（License, Notices & Citation）
 
-本项目源代码采用 [**Apache License 2.0**](LICENSE) 开源协议。使用、修改或基于本项目开展后续研究时，请保留原始版权与修改声明，并在论文或技术报告中引用：
+- **开源协议**：本项目源代码采用 [**Apache License 2.0**](LICENSE) 开源协议；第三方开源依赖归属（含可选外部集成依赖 `spire-mentor` 的 MIT 版权声明）、公开数据集授权（WikiText-103 `CC BY-SA 3.0`、FineWeb-Edu `ODC-By 1.0`、Zoology MQAR `Apache-2.0`）以及完整的免责条款详见 [**`NOTICE`**](NOTICE)。
+- **游戏 IP 免责声明**：Phase 1 历史归档中的 `src/ruleshift/sts2/` 仅包含面向外部引擎的可选研究接口。*Slay the Spire* 与 *Slay the Spire 2* 是 Mega Crit Games, LLC 的注册商标；本项目为独立学术研究仓库，与 Mega Crit Games 无隶属或背书关系，且**不包含任何游戏资产、二进制程序集或反编译代码**。
+- **研究流程透明披露**：本仓库的代码实现、Triton 算子工程、自动化多轮审计与实验编排均在作者指导与复核下借助 AI 编程代理协同完成；所有公开汇报的数值均由独立脚本直接从 [`results/`](results/) 中的原始 JSON 提取并经多轮外部审计核验。
+- **引用（Citation）**：仓库根目录已提供标准 [**`CITATION.cff`**](CITATION.cff)（GitHub 支持一键引用），或使用以下 BibTeX：
 
 ```bibtex
 @misc{mudaoylw2026nextgenarchlab,
@@ -139,4 +144,5 @@ STS2_GAME_VERSION=v0.111.0 PYTHONPATH=/path/to/spire-mentor/sts2-pycli/python:sr
   howpublished = {\url{https://github.com/mudaoYLW/nextgen-arch-lab}}
 }
 ```
+
 

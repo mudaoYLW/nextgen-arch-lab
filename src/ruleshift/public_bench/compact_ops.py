@@ -21,6 +21,8 @@ streaming `forward_streaming_chunk()` execute the exact same compact-bank recurr
 
 from __future__ import annotations
 
+import warnings
+
 import torch
 import torch.nn.functional as F
 
@@ -125,7 +127,7 @@ def ref_compact_episodic_memory(
                 if noise_scores is not None:
                     score = torch.where(
                         cand_w > 0.0,
-                        cand_w + noise_scores[:, :, ci, :],
+                        (cand_w + noise_scores[:, :, ci, :]).clamp_min(1e-12),
                         torch.full_like(cand_w, -1.0),
                     )
                 else:
@@ -241,7 +243,8 @@ if HAS_TRITON:
                     mask=mask_p,
                     other=0.0,
                 ).to(tl.float32)
-                sc = tl.where(cw > 0.0, cw + ns, 0.0)
+                # Clamp positive active scores >= 1e-12 so uint32 bitcast ordering is strictly valid even if ns < 0
+                sc = tl.where(cw > 0.0, tl.maximum(cw + ns, 1e-12), 0.0)
             else:
                 sc = tl.maximum(cw, 0.0)
             sc_u32 = sc.to(tl.uint32, bitcast=True)
@@ -867,6 +870,13 @@ def fused_compact_episodic_memory(
         dot_prec = "tf32" if (allow_tf32 and major >= 8) else "ieee"
         return _FusedCompactEpisodicMemoryFn.apply(
             q, k, v, w, epi_beta, eta_ow, tau_ow, C, M, m_eff_bh, noise_scores, dot_prec
+        )
+    if HAS_TRITON and q.is_cuda:
+        warnings.warn(
+            f"fused_compact_episodic_memory falling back to PyTorch reference on CUDA "
+            f"(requires power-of-two C,D >= 16, T%C==0, 1 <= M and M+C <= 1024; got T={T}, D={D}, C={C}, M={M}).",
+            RuntimeWarning,
+            stacklevel=2,
         )
     return ref_compact_episodic_memory(
         q, k, v, w, epi_beta, eta_ow, tau_ow, C, M, m_eff_bh=m_eff_bh, noise_scores=noise_scores

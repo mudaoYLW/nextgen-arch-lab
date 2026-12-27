@@ -1,0 +1,46 @@
+nextgen-arch-lab
+Copyright 2026 mudaoYLW
+
+This product includes software developed by mudaoYLW
+(https://github.com/mudaoYLW/nextgen-arch-lab) licensed under the
+Apache License, Version 2.0.
+
+========================================================================
+Third-Party Software Attributions & Compatibility Notices
+========================================================================
+
+1. spire-mentor (MIT License)
+   Copyright (c) 2025-2026 Thomas Friedel
+   https://github.com/mudaoYLW/spire-mentor
+
+   Optional integration code under `src/ruleshift/sts2/` and
+   `rust/a10_rs_vec/` interfaces with `spire-mentor`'s optional local
+   runtime (`sts2-rs` / `ppo.e2e`) and follows several of its environment
+   and dual-clock GAE conventions. No `spire-mentor` source files are
+   vendored in this repository; `spire-mentor` is used strictly as an
+   optional external dependency under the MIT License.
+
+2. Dynamic Open-Source Runtime Dependencies (not vendored)
+   - PyTorch (BSD-3-Clause License)
+   - OpenAI Triton (MIT License)
+   - flash-linear-attention / `fla` (MIT License)
+   - NumPy (BSD-3-Clause License)
+   - Hugging Face `datasets` / `tiktoken` (Apache-2.0 / MIT)
+
+========================================================================
+Game IP & Trademark Non-Affiliation Notice
+========================================================================
+
+Slay the Spire and Slay the Spire 2 are trademarks of Mega Crit Games, LLC.
+This repository is an independent, unofficial academic/research project
+and is not affiliated with, endorsed by, or sponsored by Mega Crit Games.
+No game assets, binaries, assemblies, artwork, audio, or decompiled game
+code are included in or distributed by this repository.
+
+========================================================================
+Public Datasets & Benchmark Protocols (dynamically fetched, not vendored)
+========================================================================
+
+- WikiText-103: Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0)
+- FineWeb-Edu (planned scale-up): Open Data Commons Attribution License (ODC-By 1.0)
+- Zoology MQAR protocol: Apache-2.0 (Arora et al., 2023)

@@ -132,9 +132,14 @@
 
 ---
 
-## 5. 结论与走向 `125M` 规模验证（Tier A）前的行动建议
+## 5. 结论、整机审计附注与迈向 `125M` 正式论文前的行动建议
 
-1. **算法墙已打穿**：`compact_ops.py` 证明了有界内容覆写情景记忆可以在严格 **$O(T \cdot M \cdot D)$ FLOPs 与平直 $O(T \cdot D + (T/C) \cdot M)$ 显存** 下进行端到端反向传播（单层 `T=8192` 提速 **`8.17×`**，激活显存恒定 `137.0 MiB`；整机 18M 在 `T=4096` 提速 **`1.80×`**；CUDA 7 梯度精度 `10^-5`；重度淘汰流式误差 `1.67e-6`），且在真实英文 WT103 `T=512` 上以零退化保持了对 `gdn_fla_hybrid` 的 `-3.19 / -3.88` PPL 优势和 `77.1%` 未见模板 `4096` Passkey。
-2. **迈向 `125M × 2.5B` FineWeb-Edu（`T=2048`）前最值得加的 1 项极简改进**：
-   - **可学习低开销块级时间衰减 $\gamma_h \in (0.95, 1.0]$（每个块乘一次，零额外矩阵乘、仅 1 个每头标量参数）**：解决 §4.2 暴露的 `T=2048` 跨文档旧实体占槽问题——当头学成 $\gamma_h \approx 0.999$ 时保留 Passkey 超长程能力，当头学成 $\gamma_h \approx 0.96$ 时自然淘汰过期文档的旧词条，且可直接在 `compact_ops.py` 的 `_compact_bank_build_fwd_kernel` 与 `_compact_wscan_bwd_kernel` 里以 3 行代码融合实现。
-   - **A100 (`sm_80`) 原生 `TF32` + 合并小块归并**：在 A100 上开启 `allow_tf32=True` 可显著缩小与 `gdn_fla_hybrid` / FlashAttention 的挂钟吞吐差距，为 `125M` 等算力（equal wall-clock）FineWeb-Edu + RULER/BABILong 对决做好准备。
+1. **单层算法墙已打穿**：`compact_ops.py` 证明了有界内容覆写情景记忆可以在严格 **$O(T \cdot M \cdot D)$ FLOPs 与平直 $O(T \cdot D + (T/C) \cdot M)$ 显存** 下进行端到端反向传播（单层 `T=8192` 提速 **`8.17×`**，激活显存恒定 `137.0 MiB`；整机 18M 在 `T=4096` 提速 **`1.80×`**；CUDA 7 梯度精度 `10^-5`；重度淘汰流式误差 `1.67e-6`），且在真实英文 WT103 `T=512` 上以零退化保持了对 `gdn_fla_hybrid` 的 `-3.19 / -3.88` PPL 优势和 `77.1%` 未见模板 `4096` Passkey。
+2. **代码审计发现的整机隐藏 $O(T^2)$ 瓶颈（来自偶数层 SWA）**：
+   - 在表 3.3 中，`dual_memory_otm`（`4992 → 5090 MiB`，`+98 MiB`）与 `gdn_fla_hybrid`（`4944 → 5044 MiB`，`+100 MiB`）随 `T=512→4096` 同步出现平方级峰值显存增长，而采用 `is_causal=True` 的 `transformer_rope` 反而保持平直（`4920 → 4922 MiB`）。
+   - 根因不在 `CompactEpisodicV3Layer`，而在于偶数层 `swa`（[`GatedCausalAttention`](../src/ruleshift/stream/models.py)）训练期仍显式构造 `int64[T, T]` 与 `bool[T, T]` 滑窗掩码并传给 SDPA（禁用 FlashAttention）。在扩至 `T=16K–32K` 长序列训练前，必须将其替换为真正的 $O(T \cdot W)$ FlashAttention / FlexAttention 滑窗核。
+3. **迈向 `125M × 2.5B` FineWeb-Edu（`T=2048`）与正式 arXiv 论文前的 3 项关键拼图**：
+   - **SWA 真 $O(T \cdot W)$ 滑窗核**：消除偶数层 `[T, T]` 掩码，使整机 `dual_memory_otm` 与 `gdn_fla_hybrid` 均实现平直 $O(T)$ 显存。
+   - **可学习块级时间衰减 $\gamma_h \in (0.95, 1.0]$ + 梯度累积**：每头仅增 1 个标量，零额外矩阵乘、直接熔合进 `_compact_bank_build_fwd_kernel` 与 `_compact_wscan_bwd_kernel`，解决 §4.2 的 `T=2048` 跨文档占槽问题，同时以更大有效 batch size 消除 `B=6` 方差并在 `T=2048` 补跑 `transformer_swa` 与 Passkey 评测。
+   - **`125M` FineWeb-Edu + RULER / BABILong 等挂钟算力对决**：在 A100（`sm_80`）开启 `allow_tf32=True`，与 `FlashAttention (YaRN-RoPE)` 及 `gdn_fla_hybrid` 在同 token 与同挂钟算力双口径下正面决出缩放斜率。
+

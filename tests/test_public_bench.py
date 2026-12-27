@@ -505,26 +505,40 @@ def test_compact_ops_finite_diff_gradients() -> None:
     gws = torch.randn_like(ws_f) / float(T)
     ((y_f * gy).sum() + (ws_f * gws).sum()).backward()
 
-    # Check finite-difference gradients on scalar params (beta, eta, tau)
+    # Check finite-difference gradients across ALL 7 inputs:
+    #   - scalar per-head params (beta, eta, tau): every head
+    #   - tensor inputs (q, k, v, w): active coordinates with largest |grad| (nonzero, well-conditioned)
     eps = 2e-3
     with torch.no_grad():
-        def eval_loss(w_t, b_t, e_t, t_t) -> float:
-            yy, ww = ref_compact_episodic_memory(q.detach(), k.detach(), v.detach(), w_t, b_t, e_t, t_t, C, M)
+        def eval_loss(q_t, k_t, v_t, w_t, b_t, e_t, t_t) -> float:
+            yy, ww = ref_compact_episodic_memory(q_t, k_t, v_t, w_t, b_t, e_t, t_t, C, M)
             return float(((yy * gy).sum() + (ww * gws).sum()).item())
 
-        for name, base_t, grad_t in (("beta", beta, beta.grad), ("eta", eta, eta.grad), ("tau", tau, tau.grad)):
-            assert float(grad_t.abs().sum()) > 0.0, f"Zero grad on {name}"
-            for h in range(H):
-                tp = base_t.detach().clone()
-                tm = base_t.detach().clone()
-                tp[0, h, 0, 0] += eps
-                tm[0, h, 0, 0] -= eps
-                args_p = [w.detach(), beta.detach(), eta.detach(), tau.detach()]
-                args_m = [w.detach(), beta.detach(), eta.detach(), tau.detach()]
-                idx = {"beta": 1, "eta": 2, "tau": 3}[name]
-                args_p[idx] = tp
-                args_m[idx] = tm
-                fd = (eval_loss(*args_p) - eval_loss(*args_m)) / (2 * eps)
-                auto = float(grad_t[0, h, 0, 0])
-                assert abs(fd - auto) < 5e-3 * max(1.0, abs(fd)), f"{name}[{h}] FD={fd} vs auto={auto}"
+        base_tensors = [q.detach(), k.detach(), v.detach(), w.detach(), beta.detach(), eta.detach(), tau.detach()]
+        grads = [q.grad, k.grad, v.grad, w.grad, beta.grad, eta.grad, tau.grad]
+        names = ("q", "k", "v", "w", "beta", "eta", "tau")
+
+        for ti, (name, base_t, grad_t) in enumerate(zip(names, base_tensors, grads)):
+            assert grad_t is not None and float(grad_t.abs().sum()) > 0.0, f"Zero grad on {name}"
+            if name in ("beta", "eta", "tau"):
+                coords = [(0, h, 0, 0) for h in range(H)]
+            else:
+                # Pick top-3 largest-magnitude gradient entries to avoid rank-tie discontinuities in w
+                flat_abs = grad_t.abs().reshape(-1)
+                top_flat = torch.topk(flat_abs, k=min(3, flat_abs.numel())).indices.tolist()
+                coords = [tuple(int(x) for x in torch.unravel_index(torch.tensor(fi), base_t.shape)) for fi in top_flat]
+
+            for coord in coords:
+                tp = base_t.clone()
+                tm = base_t.clone()
+                tp[coord] += eps
+                tm[coord] -= eps
+                args_p = list(base_tensors)
+                args_m = list(base_tensors)
+                args_p[ti] = tp
+                args_m[ti] = tm
+                fd = (eval_loss(*args_p) - eval_loss(*args_m)) / (2.0 * eps)
+                auto = float(grad_t[coord])
+                assert abs(fd - auto) < 5e-3 * max(1.0, abs(fd)), f"{name}{coord} FD={fd} vs auto={auto}"
+
 

@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+title: "nextgen-arch-lab: Capacity-Constrained Content-Overwrite Episodic Memory and Hybrid Sequence Architectures"
+message: "If you use this codebase, Triton kernels, or empirical findings in your research, please cite it using the metadata below."
+type: software
+authors:
+  - alias: mudaoYLW
+repository-code: "https://github.com/mudaoYLW/nextgen-arch-lab"
+url: "https://github.com/mudaoYLW/nextgen-arch-lab"
+license: Apache-2.0
+version: "0.1.0"
+date-released: "2026-12-27"
+keywords:
+  - sequence-modeling
+  - episodic-memory
+  - hybrid-transformer
+  - triton-kernels
+  - gated-deltanet
+  - long-context
