@@ -226,10 +226,9 @@ class GatedCausalAttention(nn.Module):
         else:
             k_full, v_full = k, v
             if self.window_size is not None and T > self.window_size:
-                idx = torch.arange(T, device=x.device)
-                diff = idx.unsqueeze(1) - idx.unsqueeze(0)
-                attn_mask = (diff >= 0) & (diff < self.window_size)
-                out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
+                from ruleshift.public_bench.swa_ops import fused_sliding_window_attn
+
+                out = fused_sliding_window_attn(q, k, v, self.window_size)
             else:
                 out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
             if use_cache:

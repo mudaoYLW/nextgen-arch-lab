@@ -156,9 +156,11 @@ def train_and_eval_text_lm_arm(
     use_bf16: bool,
     use_compile: bool,
     multi_template_passkey: bool = False,
+    grad_accum: int = 1,
 ) -> dict:
     torch.manual_seed(seed)
     np.random.seed(seed)
+    grad_accum = max(1, int(grad_accum))
     cfg = PublicModelConfig(
         vocab_size=GPT2_VOCAB_PADDED,
         d_model=d_model,
@@ -210,31 +212,38 @@ def train_and_eval_text_lm_arm(
         for pg in opt.param_groups:
             pg["lr"] = lr * mult
 
-        inp, tgt = sample_lm_batch(train_tokens, batch_size, seq_len, rng, device=device)
         opt.zero_grad(set_to_none=True)
-        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
-            logits = train_model(inp)
-            loss = F.cross_entropy(logits.reshape(-1, GPT2_VOCAB_PADDED), tgt.reshape(-1))
+        step_loss = 0.0
+        for _ in range(grad_accum):
+            inp, tgt = sample_lm_batch(train_tokens, batch_size, seq_len, rng, device=device)
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
+                logits = train_model(inp)
+                loss = F.cross_entropy(logits.reshape(-1, GPT2_VOCAB_PADDED), tgt.reshape(-1))
+                scaled_loss = loss / float(grad_accum)
+            if scaler.is_enabled():
+                scaler.scale(scaled_loss).backward()
+            else:
+                scaled_loss.backward()
+            step_loss += float(loss.item()) / float(grad_accum)
+
         if scaler.is_enabled():
-            scaler.scale(loss).backward()
             scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             scaler.step(opt)
             scaler.update()
         else:
-            loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
 
-        lv = float(loss.item())
+        lv = step_loss
         ema_loss = lv if step == 1 else (0.95 * ema_loss + 0.05 * lv)
         if step % log_every == 0 or step == steps:
             if device.type == "cuda":
                 torch.cuda.synchronize()
             dt = time.perf_counter() - t0
-            tok_s = (step * batch_size * seq_len) / max(1e-6, dt)
+            tok_s = (step * batch_size * grad_accum * seq_len) / max(1e-6, dt)
             print(
-                f"  [{arch:<18} WT103 s={seed}] step {step:5d}/{steps} "
+                f"  [{arch:<20} WT103 s={seed}] step {step:5d}/{steps} "
                 f"| train_ppl={math.exp(min(20.0, ema_loss)):6.2f} | {tok_s/1e3:5.1f}k tok/s | {dt:5.1f}s",
                 flush=True,
             )
@@ -336,16 +345,17 @@ def train_and_eval_text_lm_arm(
         "params_non_emb": n_params_non_emb,
         "seed": seed,
         "steps": steps,
+        "grad_accum": grad_accum,
         "passkey_sft_steps": passkey_sft_steps,
-        "tokens_seen": steps * batch_size * seq_len,
+        "tokens_seen": steps * batch_size * grad_accum * seq_len,
         "pretrain_s": round(pretrain_s, 1),
-        "pretrain_tok_per_s": round((steps * batch_size * seq_len) / max(1e-6, pretrain_s), 1),
+        "pretrain_tok_per_s": round((steps * batch_size * grad_accum * seq_len) / max(1e-6, pretrain_s), 1),
         "metrics": metrics,
         "profile": profile,
     }
     pk_str = " | ".join(f"{k}={v*100:4.1f}%" for k, v in metrics.items() if k.startswith("passkey_") and k.endswith("_exact"))
     print(
-        f">>> [{arch:<18} | s={seed} | non_emb={n_params_non_emb:,d} | {res['pretrain_tok_per_s']/1e3:4.1f}k tok/s] "
+        f">>> [{arch:<20} | s={seed} | non_emb={n_params_non_emb:,d} | {res['pretrain_tok_per_s']/1e3:4.1f}k tok/s] "
         f"PPL@{seq_len}={metrics[f'val_ppl_{seq_len}']:.2f} | PPL@{seq_len*2}={metrics[f'val_ppl_{seq_len*2}_stream']:.2f} | {pk_str}",
         flush=True,
     )
@@ -395,6 +405,7 @@ def main() -> None:
     ap.add_argument("--passkey-sft-steps", type=int, default=300)
     ap.add_argument("--multi-template-passkey", action="store_true", help="Train on 4 passkey phrasings and also test 2 unseen phrasings.")
     ap.add_argument("--batch-size", type=int, default=32)
+    ap.add_argument("--grad-accum", type=int, default=1, help="Micro-batch gradient accumulation steps per optimizer step.")
     ap.add_argument("--lr", type=float, default=6e-4)
     ap.add_argument("--seeds", default="42,123,777")
     ap.add_argument("--eval-batches", type=int, default=24)
@@ -466,6 +477,7 @@ def main() -> None:
                     use_bf16=(not args.no_bf16),
                     use_compile=(not args.no_compile),
                     multi_template_passkey=args.multi_template_passkey,
+                    grad_accum=args.grad_accum,
                 )
             )
             payload = {

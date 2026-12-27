@@ -63,6 +63,7 @@ def ref_compact_episodic_memory(
     chunk_size: int,
     bank_size: int,
     *,
+    chunk_decay: torch.Tensor | None = None,     # Optional [1, H, 1, 1] per-head chunk retention gamma_h in (0, 1]
     m_eff_bh: torch.Tensor | None = None,        # Optional [B, H] int64 capacities in [1, M]
     noise_scores: torch.Tensor | None = None,    # Optional [B, H, N_c - 1, M + C] ranking jitter
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -80,6 +81,7 @@ def ref_compact_episodic_memory(
     beta_f = epi_beta.float()
     eta_f = eta_ow.float()
     tau_f = tau_ow.float()
+    gamma_f = chunk_decay.float().reshape(1, H, 1) if chunk_decay is not None else None
     ow_scale = _ow_scale_from_tau(tau_f)  # [1, H, 1, 1]
 
     idx_cur = torch.zeros((B, H, M), dtype=torch.long, device=dev)
@@ -118,6 +120,8 @@ def ref_compact_episodic_memory(
                 haz_c = (eta_f * w_c[:, :, :, None] * s_ow).sum(dim=2)  # [B, H, M]
                 haz_c = torch.where(w_cur > 0.0, haz_c, torch.zeros_like(haz_c))
                 w_dec = w_cur * torch.exp(-haz_c.clamp(max=20.0))
+                if gamma_f is not None:
+                    w_dec = w_dec * gamma_f
 
         if ci < N_c - 1:
             in_idx = torch.arange(t0, t1, dtype=torch.long, device=dev).view(1, 1, C).expand(B, H, C)
@@ -152,7 +156,7 @@ if HAS_TRITON:
 
     @triton.jit
     def _compact_bank_build_fwd_kernel(
-        K_ptr, W_ptr, Eta_ptr, Tau_ptr, Meff_ptr, Noise_ptr,
+        K_ptr, W_ptr, Eta_ptr, Tau_ptr, Gamma_ptr, Meff_ptr, Noise_ptr,
         BankIdx_ptr, BankW_ptr, MergeSrc_ptr, HazAll_ptr,
         CandW_ptr, CandIdx_ptr, TmpSrc_ptr,
         stride_kb, stride_kt, stride_kd,
@@ -174,6 +178,7 @@ if HAS_TRITON:
         h = bh % H
         eta_h = tl.load(Eta_ptr + h).to(tl.float32)
         tau_h = tl.load(Tau_ptr + h).to(tl.float32)
+        gamma_h = tl.load(Gamma_ptr + h).to(tl.float32)
         m_eff_h = tl.load(Meff_ptr + bh).to(tl.int32)
         denom = tl.maximum(1.0 - tau_h, 0.05)
         ow_scale = 3.0 / denom
@@ -191,7 +196,7 @@ if HAS_TRITON:
             w_c = tl.load(W_ptr + bh * stride_wb + t_offs * stride_wt).to(tl.float32)
             ew_c = eta_h * w_c
 
-            # 1. Overwrite decay ONLY on the M active slots from chunk ci -> write [0..M) into CandW/CandIdx
+            # 1. Overwrite + chunk time-decay ONLY on the M active slots from chunk ci -> write [0..M) into CandW/CandIdx
             for m_start in range(0, M, BLOCK_M):
                 offs_m = m_start + tl.arange(0, BLOCK_M)
                 mask_m = offs_m < M
@@ -222,7 +227,7 @@ if HAS_TRITON:
                         s_ow = tl.maximum((sim - tau_h) * ow_scale, 0.0)
                         haz_m = tl.sum(ew_c[:, None] * s_ow, axis=0)
                         haz_m = tl.where(bw_m > 0.0, haz_m, 0.0)
-                        w_dec = bw_m * tl.exp(-tl.minimum(haz_m, 20.0))
+                        w_dec = bw_m * gamma_h * tl.exp(-tl.minimum(haz_m, 20.0))
                     else:
                         haz_m = tl.zeros((BLOCK_M,), dtype=tl.float32)
                         w_dec = tl.zeros((BLOCK_M,), dtype=tl.float32)
@@ -447,19 +452,23 @@ if HAS_TRITON:
 
     @triton.jit
     def _compact_wscan_bwd_kernel(
-        dBankW_ptr, BankW_ptr, HazAll_ptr, InvOld_ptr, InvNew_ptr,
+        dBankW_ptr, BankW_ptr, HazAll_ptr, Gamma_ptr, InvOld_ptr, InvNew_ptr,
         GwA_ptr, GwB_ptr,
-        gH_ptr, dWin_ptr,
+        gH_ptr, dWin_ptr, dGammaPart_ptr,
         stride_bb, stride_bc, stride_bm,
         stride_ub, stride_uc, stride_um,
         stride_ib, stride_ic, stride_in,
         stride_wb, stride_wt,
+        H: tl.constexpr,
         N_c: tl.constexpr,
         M: tl.constexpr,
         C: tl.constexpr,
         BLOCK_M: tl.constexpr,
     ):
         bh = tl.program_id(0)
+        h = bh % H
+        gamma_h = tl.load(Gamma_ptr + h).to(tl.float32)
+        d_gamma_acc = 0.0
         offs_c = tl.arange(0, C)
         base_g = bh * M
 
@@ -493,7 +502,7 @@ if HAS_TRITON:
             dw_c = tl.load(GwB_ptr + base_g + safe_c, mask=has_c, other=0.0).to(tl.float32)
             tl.store(dWin_ptr + bh * stride_wb + (ci * C + offs_c) * stride_wt, dw_c)
 
-            # 3. Gather g_w_dec via InvOld and backprop through w_dec = bank_w * exp(-clamp(haz, 20))
+            # 3. Gather g_w_dec via InvOld and backprop through w_dec = bank_w * gamma_h * exp(-clamp(haz, 20))
             if ci > 0:
                 for m_start in range(0, M, BLOCK_M):
                     offs_m = m_start + tl.arange(0, BLOCK_M)
@@ -517,10 +526,14 @@ if HAS_TRITON:
                         other=0.0,
                     ).to(tl.float32)
                     exp_nh = tl.exp(-tl.minimum(h_m, 20.0))
-                    gh_m = -gw_dec * bw_m * exp_nh * (h_m < 20.0).to(tl.float32)
+                    dec_tot = gamma_h * exp_nh
+                    gh_m = -gw_dec * bw_m * dec_tot * (h_m < 20.0).to(tl.float32)
+                    d_gamma_acc += tl.sum(gw_dec * bw_m * exp_nh)
                     tl.store(gH_ptr + bh * stride_ub + ci * stride_uc + offs_m * stride_um, gh_m, mask=mask_m)
-                    tl.store(GwA_ptr + base_g + offs_m, gw_dec * exp_nh, mask=mask_m)
+                    tl.store(GwA_ptr + base_g + offs_m, gw_dec * dec_tot, mask=mask_m)
                 tl.debug_barrier()
+
+        tl.store(dGammaPart_ptr + bh, d_gamma_acc)
 
     @triton.jit
     def _compact_ow_bwd_kernel(
@@ -628,6 +641,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         epi_beta: torch.Tensor,
         eta_ow: torch.Tensor,
         tau_ow: torch.Tensor,
+        chunk_decay: torch.Tensor | None,
         chunk_size: int,
         bank_size: int,
         m_eff_bh: torch.Tensor | None,
@@ -651,6 +665,12 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         beta_flat = epi_beta.reshape(H).contiguous().float()
         eta_flat = eta_ow.reshape(H).contiguous().float()
         tau_flat = tau_ow.reshape(H).contiguous().float()
+        has_gamma = chunk_decay is not None
+        gamma_flat = (
+            chunk_decay.reshape(H).contiguous().float()
+            if chunk_decay is not None
+            else torch.ones((H,), dtype=torch.float32, device=dev)
+        )
 
         bank_idx = torch.zeros((B, H, N_c, M), dtype=torch.int32, device=dev)
         bank_w = torch.zeros((B, H, N_c, M), dtype=torch.float32, device=dev)
@@ -682,7 +702,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
 
             # Launch 1: Zero-Python-loop Fused Bank Build across ALL N_c - 1 chunks!
             _compact_bank_build_fwd_kernel[(BH,)](
-                k_bh, w_bh, eta_flat, tau_flat, meff_flat, noise_bh,
+                k_bh, w_bh, eta_flat, tau_flat, gamma_flat, meff_flat, noise_bh,
                 bidx_bh, bw_bh, msrc_bh, haz_bh,
                 cand_w_buf, cand_idx_buf, tmp_src_buf,
                 k_bh.stride(0), k_bh.stride(1), k_bh.stride(2),
@@ -713,7 +733,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
 
         ctx.save_for_backward(
             q_c, k_c, v_c, w_c,
-            beta_flat, eta_flat, tau_flat,
+            beta_flat, eta_flat, tau_flat, gamma_flat,
             bank_idx, bank_w, merge_src, haz_all,
             y, w_sum,
         )
@@ -722,6 +742,8 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         ctx.beta_shape = epi_beta.shape
         ctx.eta_shape = eta_ow.shape
         ctx.tau_shape = tau_ow.shape
+        ctx.has_gamma = has_gamma
+        ctx.gamma_shape = chunk_decay.shape if chunk_decay is not None else None
         ctx.dot_prec = dot_prec
         return y, w_sum.unsqueeze(-1)
 
@@ -729,7 +751,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
     def backward(ctx, d_y: torch.Tensor, d_wsum: torch.Tensor):
         (
             q_c, k_c, v_c, w_c,
-            beta_flat, eta_flat, tau_flat,
+            beta_flat, eta_flat, tau_flat, gamma_flat,
             bank_idx, bank_w, merge_src, haz_all,
             y, w_sum,
         ) = ctx.saved_tensors
@@ -784,6 +806,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         # Launch 4: Zero-Python-loop Fused Reverse Weight Scan (via 1 vectorized inverse-slot scatter)
         g_h = torch.zeros((B, H, n_upd, M), dtype=torch.float32, device=dev)
         d_w_in = torch.zeros_like(w_c)
+        d_gamma_part = torch.zeros((BH,), dtype=torch.float32, device=dev)
         if N_c > 1:
             inv_all = torch.full((B, H, n_upd, M + C + 1), -1, dtype=torch.int32, device=dev)
             safe_src = torch.where(merge_src >= 0, merge_src, M + C).to(torch.long)
@@ -798,14 +821,14 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
             dwin_bh = d_w_in.view(BH, T)
 
             _compact_wscan_bwd_kernel[(BH,)](
-                dbw_bh, bw_bh, haz_bh, inv_old_bh, inv_new_bh,
+                dbw_bh, bw_bh, haz_bh, gamma_flat, inv_old_bh, inv_new_bh,
                 gw_a, gw_b,
-                gh_bh, dwin_bh,
+                gh_bh, dwin_bh, d_gamma_part,
                 bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
                 haz_bh.stride(0), haz_bh.stride(1), haz_bh.stride(2),
                 inv_new_bh.stride(0), inv_new_bh.stride(1), inv_new_bh.stride(2),
                 dwin_bh.stride(0), dwin_bh.stride(1),
-                N_c=N_c, M=M, C=C, BLOCK_M=block_m,
+                H=H, N_c=N_c, M=M, C=C, BLOCK_M=block_m,
             )
 
         # Launch 5: Parallel O(T * M * D) Overwrite Hazard Backward
@@ -831,7 +854,8 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         d_beta = d_beta_part.view(B, H, N_c).sum(dim=(0, 2)).view(ctx.beta_shape)
         d_eta = d_eta_part.view(B, H, n_upd).sum(dim=(0, 2)).view(ctx.eta_shape)
         d_tau = d_tau_part.view(B, H, n_upd).sum(dim=(0, 2)).view(ctx.tau_shape)
-        return d_q, d_k, d_v, d_w, d_beta, d_eta, d_tau, None, None, None, None, None
+        d_gamma = d_gamma_part.view(B, H).sum(dim=0).view(ctx.gamma_shape) if ctx.has_gamma else None
+        return d_q, d_k, d_v, d_w, d_beta, d_eta, d_tau, d_gamma, None, None, None, None, None
 
 
 def _is_power_of_two(n: int) -> bool:
@@ -849,6 +873,7 @@ def fused_compact_episodic_memory(
     chunk_size: int,
     bank_size: int,
     *,
+    chunk_decay: torch.Tensor | None = None,
     m_eff_bh: torch.Tensor | None = None,
     noise_scores: torch.Tensor | None = None,
     allow_tf32: bool = False,
@@ -869,7 +894,7 @@ def fused_compact_episodic_memory(
         major, _ = torch.cuda.get_device_capability(q.device)
         dot_prec = "tf32" if (allow_tf32 and major >= 8) else "ieee"
         return _FusedCompactEpisodicMemoryFn.apply(
-            q, k, v, w, epi_beta, eta_ow, tau_ow, C, M, m_eff_bh, noise_scores, dot_prec
+            q, k, v, w, epi_beta, eta_ow, tau_ow, chunk_decay, C, M, m_eff_bh, noise_scores, dot_prec
         )
     if HAS_TRITON and q.is_cuda:
         warnings.warn(
@@ -879,5 +904,5 @@ def fused_compact_episodic_memory(
             stacklevel=2,
         )
     return ref_compact_episodic_memory(
-        q, k, v, w, epi_beta, eta_ow, tau_ow, C, M, m_eff_bh=m_eff_bh, noise_scores=noise_scores
+        q, k, v, w, epi_beta, eta_ow, tau_ow, C, M, chunk_decay=chunk_decay, m_eff_bh=m_eff_bh, noise_scores=noise_scores
     )

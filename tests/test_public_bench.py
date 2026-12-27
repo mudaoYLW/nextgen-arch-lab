@@ -36,6 +36,7 @@ LOCAL_PUBLIC_ARCHS = (
     "tri_memory_v2",
     "tri_memory_v2_no_scratch",
     "dual_memory_otm",
+    "dual_memory_otm_decay",
 )
 
 
@@ -439,48 +440,52 @@ def test_dual_memory_otm_heavy_eviction_parity_causality_and_no_dead_params() ->
         v2_p_tight=0.50,
         v3_noise_std=0.05,
     )
-    m = build_public_model("dual_memory_otm", cfg)
-    # Shift write_proj so some tokens fall below 0.05 and some stay above
-    with torch.no_grad():
-        for blk in m.blocks:
-            if hasattr(blk.mixer, "write_proj"):
-                blk.mixer.write_proj.bias.fill_(-1.5)
-                blk.mixer.write_proj.weight.mul_(15.0)
+    for arch_name in ("dual_memory_otm", "dual_memory_otm_decay"):
+        m = build_public_model(arch_name, cfg)
+        # Shift write_proj so some tokens fall below 0.05 and some stay above
+        with torch.no_grad():
+            for blk in m.blocks:
+                if hasattr(blk.mixer, "write_proj"):
+                    blk.mixer.write_proj.bias.fill_(-1.5)
+                    blk.mixer.write_proj.weight.mul_(15.0)
 
-    # 1. Exact parallel vs O(1) streaming parity EVEN UNDER heavy eviction (M=24 < T=128) & active write threshold
-    m.eval()
-    with torch.no_grad():
-        y_par = m(x1)
-        y_str = m.forward_streaming(x1)
-        y_last = m.forward_streaming(x1, return_last_only=True)
-    diff = float((y_par - y_str).abs().max())
-    diff_last = float((y_par[:, -1:, :] - y_last).abs().max())
-    assert diff < 1e-4, f"dual_memory_otm heavy-eviction streaming mismatch: {diff}"
-    assert diff_last < 1e-4, f"dual_memory_otm heavy-eviction last-only mismatch: {diff_last}"
+        # 1. Exact parallel vs O(1) streaming parity EVEN UNDER heavy eviction (M=24 < T=128) & active write threshold
+        m.eval()
+        with torch.no_grad():
+            y_par = m(x1)
+            y_str = m.forward_streaming(x1)
+            y_last = m.forward_streaming(x1, return_last_only=True)
+        diff = float((y_par - y_str).abs().max())
+        diff_last = float((y_par[:, -1:, :] - y_last).abs().max())
+        assert diff < 1e-4, f"{arch_name} heavy-eviction streaming mismatch: {diff}"
+        assert diff_last < 1e-4, f"{arch_name} heavy-eviction last-only mismatch: {diff_last}"
 
-    # 2. Strict causality in train() mode with Noisy Top-M + p_tight under deterministic RNG replay
-    m.train()
-    torch.manual_seed(101)
-    yt1 = m(x1)
-    torch.manual_seed(101)
-    yt2 = m(x2)
-    diff_c = float((yt1[:, :t_cut] - yt2[:, :t_cut]).detach().abs().max())
-    assert diff_c < 1e-5, f"dual_memory_otm train-mode causality failure: {diff_c}"
+        # 2. Strict causality in train() mode with Noisy Top-M + p_tight under deterministic RNG replay
+        m.train()
+        torch.manual_seed(101)
+        yt1 = m(x1)
+        torch.manual_seed(101)
+        yt2 = m(x2)
+        diff_c = float((yt1[:, :t_cut] - yt2[:, :t_cut]).detach().abs().max())
+        assert diff_c < 1e-5, f"{arch_name} train-mode causality failure: {diff_c}"
 
-    # 3. Zero dead parameters (every scalar & projection in CompactEpisodicV3Layer must receive finite non-zero grad)
-    yt1.square().mean().backward()
-    layer = m.blocks[1].mixer
-    for name, p in layer.named_parameters():
-        assert p.grad is not None, f"Dead param in CompactEpisodicV3Layer: {name}"
-        assert torch.isfinite(p.grad).all(), f"Non-finite grad in CompactEpisodicV3Layer.{name}"
-    assert float(layer.write_proj.weight.grad.abs().sum()) > 0.0
-    assert float(layer.epi_ow_thresh_logit.grad.abs().sum()) > 0.0
-    assert float(layer.epi_ow_logit.grad.abs().sum()) > 0.0
-    assert float(layer.epi_beta_raw.grad.abs().sum()) > 0.0
+        # 3. Zero dead parameters (every scalar & projection in CompactEpisodicV3Layer must receive finite non-zero grad)
+        yt1.square().mean().backward()
+        layer = m.blocks[1].mixer
+        for name, p in layer.named_parameters():
+            assert p.grad is not None, f"Dead param in {arch_name}.{name}"
+            assert torch.isfinite(p.grad).all(), f"Non-finite grad in {arch_name}.{name}"
+        assert float(layer.write_proj.weight.grad.abs().sum()) > 0.0
+        assert float(layer.epi_ow_thresh_logit.grad.abs().sum()) > 0.0
+        assert float(layer.epi_ow_logit.grad.abs().sum()) > 0.0
+        assert float(layer.epi_beta_raw.grad.abs().sum()) > 0.0
+        if arch_name == "dual_memory_otm_decay":
+            assert layer.epi_decay_logit is not None
+            assert float(layer.epi_decay_logit.grad.abs().sum()) > 0.0
 
 
 def test_compact_ops_finite_diff_gradients() -> None:
-    """Finite-difference verification of all 7 gradients (q, k, v, w, beta, eta, tau) in compact_ops."""
+    """Finite-difference verification of all 8 gradients (q, k, v, w, beta, eta, tau, chunk_decay) in compact_ops."""
     from ruleshift.public_bench.compact_ops import fused_compact_episodic_memory, ref_compact_episodic_memory
 
     torch.manual_seed(37)
@@ -495,9 +500,10 @@ def test_compact_ops_finite_diff_gradients() -> None:
     beta = torch.tensor([6.0, 10.0]).view(1, H, 1, 1).requires_grad_(True)
     eta = torch.tensor([0.6, 0.85]).view(1, H, 1, 1).requires_grad_(True)
     tau = torch.tensor([0.55, 0.72]).view(1, H, 1, 1).requires_grad_(True)
+    gamma = torch.tensor([0.92, 0.985]).view(1, H, 1, 1).requires_grad_(True)
 
-    y_f, ws_f = fused_compact_episodic_memory(q, k, v, w, beta, eta, tau, C, M)
-    y_r, ws_r = ref_compact_episodic_memory(q, k, v, w, beta, eta, tau, C, M)
+    y_f, ws_f = fused_compact_episodic_memory(q, k, v, w, beta, eta, tau, C, M, chunk_decay=gamma)
+    y_r, ws_r = ref_compact_episodic_memory(q, k, v, w, beta, eta, tau, C, M, chunk_decay=gamma)
     assert float((y_f - y_r).detach().abs().max()) < 1e-6
     assert float((ws_f - ws_r).detach().abs().max()) < 1e-6
 
@@ -505,25 +511,27 @@ def test_compact_ops_finite_diff_gradients() -> None:
     gws = torch.randn_like(ws_f) / float(T)
     ((y_f * gy).sum() + (ws_f * gws).sum()).backward()
 
-    # Check finite-difference gradients across ALL 7 inputs:
-    #   - scalar per-head params (beta, eta, tau): every head
+    # Check finite-difference gradients across ALL 8 inputs:
+    #   - scalar per-head params (beta, eta, tau, gamma): every head
     #   - tensor inputs (q, k, v, w): active coordinates with largest |grad| (nonzero, well-conditioned)
     eps = 2e-3
     with torch.no_grad():
-        def eval_loss(q_t, k_t, v_t, w_t, b_t, e_t, t_t) -> float:
-            yy, ww = ref_compact_episodic_memory(q_t, k_t, v_t, w_t, b_t, e_t, t_t, C, M)
+        def eval_loss(q_t, k_t, v_t, w_t, b_t, e_t, t_t, g_t) -> float:
+            yy, ww = ref_compact_episodic_memory(q_t, k_t, v_t, w_t, b_t, e_t, t_t, C, M, chunk_decay=g_t)
             return float(((yy * gy).sum() + (ww * gws).sum()).item())
 
-        base_tensors = [q.detach(), k.detach(), v.detach(), w.detach(), beta.detach(), eta.detach(), tau.detach()]
-        grads = [q.grad, k.grad, v.grad, w.grad, beta.grad, eta.grad, tau.grad]
-        names = ("q", "k", "v", "w", "beta", "eta", "tau")
+        base_tensors = [
+            q.detach(), k.detach(), v.detach(), w.detach(),
+            beta.detach(), eta.detach(), tau.detach(), gamma.detach(),
+        ]
+        grads = [q.grad, k.grad, v.grad, w.grad, beta.grad, eta.grad, tau.grad, gamma.grad]
+        names = ("q", "k", "v", "w", "beta", "eta", "tau", "gamma")
 
         for ti, (name, base_t, grad_t) in enumerate(zip(names, base_tensors, grads)):
             assert grad_t is not None and float(grad_t.abs().sum()) > 0.0, f"Zero grad on {name}"
-            if name in ("beta", "eta", "tau"):
+            if name in ("beta", "eta", "tau", "gamma"):
                 coords = [(0, h, 0, 0) for h in range(H)]
             else:
-                # Pick top-3 largest-magnitude gradient entries to avoid rank-tie discontinuities in w
                 flat_abs = grad_t.abs().reshape(-1)
                 top_flat = torch.topk(flat_abs, k=min(3, flat_abs.numel())).indices.tolist()
                 coords = [tuple(int(x) for x in torch.unravel_index(torch.tensor(fi), base_t.shape)) for fi in top_flat]
@@ -540,5 +548,33 @@ def test_compact_ops_finite_diff_gradients() -> None:
                 fd = (eval_loss(*args_p) - eval_loss(*args_m)) / (2.0 * eps)
                 auto = float(grad_t[coord])
                 assert abs(fd - auto) < 5e-3 * max(1.0, abs(fd)), f"{name}{coord} FD={fd} vs auto={auto}"
+
+
+def test_swa_ops_reference_and_window_causality() -> None:
+    """Verify swa_ops matches exact masked SDPA and strictly obeys 0 <= i - j < W (even for non-power-of-two T/W)."""
+    from ruleshift.public_bench.swa_ops import fused_sliding_window_attn, ref_sliding_window_attn
+
+    torch.manual_seed(29)
+    for T, W, D in ((77, 17, 16), (128, 32, 32)):
+        q = torch.randn(2, 3, T, D, requires_grad=True)
+        k = torch.randn(2, 3, T, D, requires_grad=True)
+        v = torch.randn(2, 3, T, D, requires_grad=True)
+        of = fused_sliding_window_attn(q, k, v, W)
+        or_ = ref_sliding_window_attn(q.detach(), k.detach(), v.detach(), W)
+        assert float((of - or_).detach().abs().max()) < 1e-6
+
+        # Strict sliding-window boundary: mutating k/v at position 0 must NOT affect query position >= W
+        k_mut = k.detach().clone()
+        v_mut = v.detach().clone()
+        k_mut[:, :, 0, :] += 10.0
+        v_mut[:, :, 0, :] -= 10.0
+        o_mut = fused_sliding_window_attn(q.detach(), k_mut, v_mut, W)
+        assert float((o_mut[:, :, W:, :] - or_[:, :, W:, :]).abs().max()) < 1e-6
+        assert float((o_mut[:, :, :W, :] - or_[:, :, :W, :]).abs().max()) > 1e-3
+
+        of.square().mean().backward()
+        for name, t in (("q", q), ("k", k), ("v", v)):
+            assert t.grad is not None and torch.isfinite(t.grad).all(), f"Bad grad on {name}"
+
 
 

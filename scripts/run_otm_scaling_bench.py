@@ -44,8 +44,43 @@ def _select_amp_dtype(device: torch.device) -> torch.dtype:
     return torch.bfloat16 if major >= 8 else torch.float16
 
 
+def check_swa_cuda_parity(device: torch.device) -> dict:
+    """Compare Triton `fused_sliding_window_attn` vs masked PyTorch SDPA on FP32 & AMP (out, dQ, dK, dV)."""
+    from ruleshift.public_bench.swa_ops import HAS_TRITON as SWA_TRITON, fused_sliding_window_attn, ref_sliding_window_attn
+
+    out: dict = {"has_triton": SWA_TRITON}
+    amp_dtype = _select_amp_dtype(device)
+    cases = [
+        ("fp32_T197_W64", 2, 4, 197, 64, 64, torch.float32),
+        ("fp32_T128_W17", 2, 4, 128, 32, 17, torch.float32),
+    ]
+    if amp_dtype != torch.float32:
+        cases.append((f"{str(amp_dtype).split('.')[-1]}_T512_W64", 2, 4, 512, 64, 64, amp_dtype))
+
+    for name, B, H, T, D, W, dt in cases:
+        torch.manual_seed(17)
+        q = torch.randn(B, H, T, D, device=device, dtype=dt)
+        k = torch.randn(B, H, T, D, device=device, dtype=dt)
+        v = torch.randn(B, H, T, D, device=device, dtype=dt)
+        do = torch.randn(B, H, T, D, device=device, dtype=dt)
+
+        qr, kr, vr = [t.clone().requires_grad_(True) for t in (q, k, v)]
+        qf, kf, vf = [t.clone().requires_grad_(True) for t in (q, k, v)]
+        or_ = ref_sliding_window_attn(qr, kr, vr, W)
+        of_ = fused_sliding_window_attn(qf, kf, vf, W)
+        (or_ * do).sum().backward()
+        (of_ * do).sum().backward()
+        out[name] = {
+            "out": float((or_ - of_).detach().float().abs().max()),
+            "dQ": float((qr.grad - qf.grad).float().abs().max()),
+            "dK": float((kr.grad - kf.grad).float().abs().max()),
+            "dV": float((vr.grad - vf.grad).float().abs().max()),
+        }
+    return out
+
+
 def check_compact_cuda_parity(device: torch.device) -> dict:
-    """Compare Triton `fused_compact_episodic_memory` vs PyTorch reference on all 7 grads + streaming parity."""
+    """Compare Triton `fused_compact_episodic_memory` vs PyTorch reference on all 8 grads (+chunk_decay) + streaming parity."""
     B, H, T, D, C, M = 4, 4, 128, 64, 32, 48  # non-power-of-two M < T forcing heavy eviction + overwrite
     N_c = T // C
     torch.manual_seed(42)
@@ -58,6 +93,7 @@ def check_compact_cuda_parity(device: torch.device) -> dict:
     beta = torch.tensor([8.0, 12.0, 16.0, 20.0], device=device).view(1, H, 1, 1)
     eta = torch.tensor([0.5, 0.7, 0.85, 0.95], device=device).view(1, H, 1, 1)
     tau = torch.tensor([0.55, 0.65, 0.72, 0.80], device=device).view(1, H, 1, 1)
+    gamma = torch.tensor([0.92, 0.96, 0.985, 0.997], device=device).view(1, H, 1, 1)
     m_eff = torch.tensor([[48, 24, 32, 48]] * B, dtype=torch.long, device=device)
     noise = 0.05 * torch.rand(B, H, N_c - 1, M + C, device=device)
 
@@ -67,10 +103,12 @@ def check_compact_cuda_parity(device: torch.device) -> dict:
         modes.append(("tf32_tc", True))
 
     for mode_name, allow_tf32 in modes:
-        tr = [t.clone().requires_grad_(True) for t in (q, k, v, w, beta, eta, tau)]
-        tf = [t.clone().requires_grad_(True) for t in (q, k, v, w, beta, eta, tau)]
-        yr, wsr = ref_compact_episodic_memory(*tr, C, M, m_eff_bh=m_eff, noise_scores=noise)
-        yf, wsf = fused_compact_episodic_memory(*tf, C, M, m_eff_bh=m_eff, noise_scores=noise, allow_tf32=allow_tf32)
+        tr = [t.clone().requires_grad_(True) for t in (q, k, v, w, beta, eta, tau, gamma)]
+        tf = [t.clone().requires_grad_(True) for t in (q, k, v, w, beta, eta, tau, gamma)]
+        yr, wsr = ref_compact_episodic_memory(*tr[:7], C, M, chunk_decay=tr[7], m_eff_bh=m_eff, noise_scores=noise)
+        yf, wsf = fused_compact_episodic_memory(
+            *tf[:7], C, M, chunk_decay=tf[7], m_eff_bh=m_eff, noise_scores=noise, allow_tf32=allow_tf32
+        )
         gy, gws = torch.randn_like(yr), torch.randn_like(wsr)
         ((yr * gy).sum() + (wsr * gws).sum()).backward()
         ((yf * gy).sum() + (wsf * gws).sum()).backward()
@@ -84,6 +122,7 @@ def check_compact_cuda_parity(device: torch.device) -> dict:
             "dBeta": float((tr[4].grad - tf[4].grad).abs().max()),
             "dEta": float((tr[5].grad - tf[5].grad).abs().max()),
             "dTau": float((tr[6].grad - tf[6].grad).abs().max()),
+            "dGamma": float((tr[7].grad - tf[7].grad).abs().max()),
         }
 
     # Exact CUDA parallel vs streaming parity under heavy eviction (T=256, M=48, epi_write_thresh=0.05)
@@ -93,12 +132,14 @@ def check_compact_cuda_parity(device: torch.device) -> dict:
         vocab_size=256, d_model=256, n_layers=4, n_heads=4,
         window_size=64, chunk_size=32, epi_bank_size=48, epi_write_thresh=0.05,
     )
-    m = build_public_model("dual_memory_otm", cfg).to(device).eval()
-    with torch.no_grad():
-        yp = m(x)
-        ys = m.forward_streaming(x)
-    out["cuda_heavy_eviction_streaming_max_diff"] = float((yp - ys).abs().max())
-    del m, x
+    for arch_name in ("dual_memory_otm", "dual_memory_otm_decay"):
+        m = build_public_model(arch_name, cfg).to(device).eval()
+        with torch.no_grad():
+            yp = m(x)
+            ys = m.forward_streaming(x)
+        out[f"cuda_heavy_eviction_streaming_max_diff_{arch_name}"] = float((yp - ys).abs().max())
+        del m
+    del x
     gc.collect()
     if device.type == "cuda":
         torch.cuda.empty_cache()
@@ -170,6 +211,67 @@ def bench_layer_scaling(
     return results
 
 
+def bench_swa_scaling(
+    device: torch.device,
+    *,
+    lengths: tuple[int, ...],
+    total_tokens: int = 8192,
+    H: int = 4,
+    D: int = 64,
+    W: int = 64,
+    iters: int = 12,
+) -> dict:
+    """Compare SWA old bool[T, T] masked SDPA vs new Triton O(T * W * D) Flash SWA across T=512..16384."""
+    from ruleshift.public_bench.swa_ops import fused_sliding_window_attn, ref_sliding_window_attn
+
+    amp_dtype = _select_amp_dtype(device)
+    dt = amp_dtype if amp_dtype != torch.float32 else torch.float32
+    results: dict = {"total_tokens": total_tokens, "H": H, "D": D, "W": W, "dtype": str(dt), "by_T": {}}
+
+    for T in lengths:
+        B = max(1, total_tokens // T)
+        row: dict = {"B": B, "T": T}
+        for name, fn in (
+            ("swa_masked_sdpa_O_T2", ref_sliding_window_attn),
+            ("swa_triton_flash_O_TW", fused_sliding_window_attn),
+        ):
+            try:
+                q = torch.randn(B, H, T, D, device=device, dtype=dt, requires_grad=True)
+                k = torch.randn(B, H, T, D, device=device, dtype=dt, requires_grad=True)
+                v = torch.randn(B, H, T, D, device=device, dtype=dt, requires_grad=True)
+                for _ in range(3):
+                    fn(q, k, v, W).float().square().mean().backward()
+                    q.grad = k.grad = v.grad = None
+                if device.type == "cuda":
+                    torch.cuda.synchronize()
+                    torch.cuda.reset_peak_memory_stats(device)
+                    base_mib = torch.cuda.memory_allocated(device) / (1024 ** 2)
+                t0 = time.perf_counter()
+                for _ in range(iters):
+                    fn(q, k, v, W).float().square().mean().backward()
+                    q.grad = k.grad = v.grad = None
+                if device.type == "cuda":
+                    torch.cuda.synchronize()
+                    peak_mib = torch.cuda.max_memory_allocated(device) / (1024 ** 2) - base_mib
+                else:
+                    peak_mib = 0.0
+                ms = (time.perf_counter() - t0) * 1000.0 / iters
+                row[name] = {
+                    "ms_per_step": round(ms, 2),
+                    "tok_per_s": round((B * T) / (ms / 1000.0), 1),
+                    "peak_act_mib": round(peak_mib, 1),
+                }
+                del q, k, v
+            except RuntimeError as exc:
+                row[name] = {"error": str(exc)[:160]}
+            gc.collect()
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+        results["by_T"][str(T)] = row
+        print(f"  [SWA   T={T:5d} B={B:2d}] {json.dumps(row)}", flush=True)
+    return results
+
+
 def bench_full_18m_scaling(
     device: torch.device,
     *,
@@ -179,10 +281,10 @@ def bench_full_18m_scaling(
     M: int = 256,
     iters: int = 12,
 ) -> dict:
-    """Compare full 6-layer 18M training throughput & peak VRAM across T=512..4096 (fixed B*T=8192)."""
+    """Compare full 6-layer 18M training throughput & peak VRAM across T=512..8192 (fixed B*T=8192)."""
     amp_dtype = _select_amp_dtype(device)
     amp_on = amp_dtype != torch.float32
-    archs = ["transformer_rope", "tri_memory_v2_no_scratch", "dual_memory_otm"]
+    archs = ["transformer_rope", "tri_memory_v2_no_scratch", "dual_memory_otm", "dual_memory_otm_decay"]
     if has_official_fla():
         archs.insert(1, "gdn_fla_hybrid")
 
@@ -261,32 +363,39 @@ def bench_full_18m_scaling(
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="auto")
+    ap.add_argument("--swa-lengths", default="512,1024,2048,4096,8192,16384")
     ap.add_argument("--layer-lengths", default="512,1024,2048,4096,8192")
-    ap.add_argument("--model-lengths", default="512,1024,2048,4096")
+    ap.add_argument("--model-lengths", default="512,1024,2048,4096,8192")
     ap.add_argument("--total-tokens", type=int, default=8192)
     ap.add_argument("--out", default="results/public_bench/public_otm_scaling_bench.json")
     args = ap.parse_args()
 
     device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device)
+    swa_lens = tuple(int(x) for x in args.swa_lengths.split(",") if x.strip())
     layer_lens = tuple(int(x) for x in args.layer_lengths.split(",") if x.strip())
     model_lens = tuple(int(x) for x in args.model_lengths.split(",") if x.strip())
 
-    print(f"=== O(T*M*D) Compact Episodic Memory Parity & Scaling Benchmark ({device}) ===", flush=True)
+    print(f"=== O(T*M*D) Compact Episodic + O(T*W*D) Flash SWA Parity & Scaling ({device}) ===", flush=True)
+    swa_parity = check_swa_cuda_parity(device)
+    print("SWA Parity:", json.dumps(swa_parity, indent=2), flush=True)
     parity = check_compact_cuda_parity(device)
-    print("Parity:", json.dumps(parity, indent=2), flush=True)
+    print("Compact Parity:", json.dumps(parity, indent=2), flush=True)
+    swa_res = bench_swa_scaling(device, lengths=swa_lens, total_tokens=args.total_tokens)
     layer_res = bench_layer_scaling(device, lengths=layer_lens, total_tokens=args.total_tokens)
     model_res = bench_full_18m_scaling(device, lengths=model_lens, total_tokens=args.total_tokens)
 
     payload = {
         "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
+        "swa_parity": swa_parity,
         "parity": parity,
+        "swa_scaling": swa_res,
         "single_layer_scaling": layer_res,
         "full_18m_scaling": model_res,
     }
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    print(f"Saved O(T*M) scaling benchmark to {args.out}", flush=True)
+    print(f"Saved O(T*M) + Flash SWA scaling benchmark to {args.out}", flush=True)
 
 
 if __name__ == "__main__":
