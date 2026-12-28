@@ -75,12 +75,37 @@ class StreamModelConfig:
 # Shared Frontier Building Blocks (RoPE, SwiGLU, Gated Causal/Window Attention)
 # ---------------------------------------------------------------------------
 
-def _rope_cos_sin(seq_len: int, head_dim: int, device: torch.device, dtype: torch.dtype, *, offset: int = 0, theta: float = 10000.0) -> tuple[torch.Tensor, torch.Tensor]:
+def _rope_cos_sin(
+    seq_len: int,
+    head_dim: int,
+    device: torch.device,
+    dtype: torch.dtype,
+    *,
+    offset: int = 0,
+    theta: float = 10000.0,
+    rope_scale: float = 1.0,
+    yarn_orig_max_len: int = 2048,
+    yarn_beta_fast: float = 32.0,
+    yarn_beta_slow: float = 1.0,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Compute RoPE (cos, sin) with optional YaRN (Peng et al., ICLR 2024) NTK-by-parts context extension.
+
+    When `rope_scale <= 1.0`, reduces bit-identically to standard RoPE.
+    """
     half = head_dim // 2
     inv_freq = 1.0 / (theta ** (torch.arange(0, half, device=device, dtype=torch.float32) / float(half)))
+    mscale = 1.0
+    if rope_scale > 1.0:
+        # Number of rotations over the original training window for each rotary frequency band.
+        rotations = (float(yarn_orig_max_len) * inv_freq) / (2.0 * math.pi)
+        ramp = ((rotations - float(yarn_beta_slow)) / max(1e-6, float(yarn_beta_fast - yarn_beta_slow))).clamp(0.0, 1.0)
+        inv_freq = (1.0 - ramp) * (inv_freq / float(rope_scale)) + ramp * inv_freq
+        mscale = 0.1 * math.log(float(rope_scale)) + 1.0
     pos = torch.arange(offset, offset + seq_len, device=device, dtype=torch.float32)
     freqs = torch.outer(pos, inv_freq)  # [T, half]
-    return torch.cos(freqs).to(dtype), torch.sin(freqs).to(dtype)
+    cos = torch.cos(freqs) * mscale
+    sin = torch.sin(freqs) * mscale
+    return cos.to(dtype), sin.to(dtype)
 
 
 def _apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -130,7 +155,7 @@ class StaticKVCache:
 
 
 class GatedCausalAttention(nn.Module):
-    """Pre-RMSNorm Attention: QK-Norm + optional RoPE + Sliding-Window/Full SDPA + G1 Sigmoid Output Gate."""
+    """Pre-RMSNorm Attention: QK-Norm + optional RoPE/YaRN + Sliding-Window/Full SDPA + G1 Sigmoid Output Gate."""
 
     def __init__(
         self,
@@ -140,6 +165,8 @@ class GatedCausalAttention(nn.Module):
         window_size: int | None = None,
         rope_theta: float = 10000.0,
         use_rope: bool = True,
+        rope_scale: float = 1.0,
+        yarn_orig_max_len: int = 2048,
     ) -> None:
         super().__init__()
         self.d_model = d_model
@@ -148,6 +175,8 @@ class GatedCausalAttention(nn.Module):
         self.window_size = window_size
         self.rope_theta = rope_theta
         self.use_rope = bool(use_rope)
+        self.rope_scale = float(rope_scale)
+        self.yarn_orig_max_len = int(yarn_orig_max_len)
 
         self.qkvg = nn.Linear(d_model, 4 * d_model, bias=False)
         self.q_norm = nn.RMSNorm(self.head_dim)
@@ -177,7 +206,16 @@ class GatedCausalAttention(nn.Module):
             offset = 0
 
         if self.use_rope:
-            cos, sin = _rope_cos_sin(T, dh, x.device, q.dtype, offset=offset, theta=self.rope_theta)
+            cos, sin = _rope_cos_sin(
+                T,
+                dh,
+                x.device,
+                q.dtype,
+                offset=offset,
+                theta=self.rope_theta,
+                rope_scale=self.rope_scale,
+                yarn_orig_max_len=self.yarn_orig_max_len,
+            )
             q = _apply_rope(q, cos, sin)
             k = _apply_rope(k, cos, sin)
 

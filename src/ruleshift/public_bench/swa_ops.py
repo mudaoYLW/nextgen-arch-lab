@@ -336,6 +336,8 @@ class _FusedSlidingWindowAttnFn(torch.autograd.Function):
             T=T, sm_scale=sm_scale, W=W, D=D,
             BLOCK_M=block_m, BLOCK_N=block_n,
             IS_FP32=is_fp32, DOT_PREC=dot_prec,
+            num_warps=4,
+            num_stages=2,
         )
 
         ctx.save_for_backward(q_c, k_c, v_c, out, lse)
@@ -381,6 +383,8 @@ class _FusedSlidingWindowAttnFn(torch.autograd.Function):
             T=T, sm_scale=sm_scale, W=W, D=D,
             BLOCK_M=block_m, BLOCK_N=block_n,
             IS_FP32=is_fp32, DOT_PREC=dot_prec,
+            num_warps=4,
+            num_stages=2,
         )
         _swa_bwd_dkv_kernel[(BH, triton.cdiv(T, block_n))](
             q_bh, k_bh, v_bh, do_bh, lse_bh, delta_bh, dk_bh, dv_bh,
@@ -389,6 +393,8 @@ class _FusedSlidingWindowAttnFn(torch.autograd.Function):
             T=T, sm_scale=sm_scale, W=W, D=D,
             BLOCK_M=block_m, BLOCK_N=block_n,
             IS_FP32=is_fp32, DOT_PREC=dot_prec,
+            num_warps=4,
+            num_stages=2,
         )
         return d_q, d_k, d_v, None, None, None, None
 

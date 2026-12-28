@@ -98,16 +98,24 @@ def check_compact_cuda_parity(device: torch.device) -> dict:
     noise = 0.05 * torch.rand(B, H, N_c - 1, M + C, device=device)
 
     out: dict = {"has_triton": HAS_TRITON, "shape": {"B": B, "H": H, "T": T, "D": D, "C": C, "M": M}}
-    modes = [("ieee_fp32", False)]
+    modes: list[tuple[str, bool, bool]] = [("ieee_fp32", False, False)]
     if device.type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 8:
-        modes.append(("tf32_tc", True))
+        modes.append(("tf32_tc", True, False))
+        modes.append(("bf16_tc", False, True))
 
-    for mode_name, allow_tf32 in modes:
+    for mode_name, allow_tf32, use_bf16_tc in modes:
         tr = [t.clone().requires_grad_(True) for t in (q, k, v, w, beta, eta, tau, gamma)]
         tf = [t.clone().requires_grad_(True) for t in (q, k, v, w, beta, eta, tau, gamma)]
         yr, wsr = ref_compact_episodic_memory(*tr[:7], C, M, chunk_decay=tr[7], m_eff_bh=m_eff, noise_scores=noise)
         yf, wsf = fused_compact_episodic_memory(
-            *tf[:7], C, M, chunk_decay=tf[7], m_eff_bh=m_eff, noise_scores=noise, allow_tf32=allow_tf32
+            *tf[:7],
+            C,
+            M,
+            chunk_decay=tf[7],
+            m_eff_bh=m_eff,
+            noise_scores=noise,
+            allow_tf32=allow_tf32,
+            use_bf16_tc=use_bf16_tc,
         )
         gy, gws = torch.randn_like(yr), torch.randn_like(wsr)
         ((yr * gy).sum() + (wsr * gws).sum()).backward()
@@ -272,33 +280,68 @@ def bench_swa_scaling(
     return results
 
 
-def bench_full_18m_scaling(
+def bench_full_model_scaling(
     device: torch.device,
     *,
     lengths: tuple[int, ...],
     total_tokens: int = 8192,
+    scale: str = "18m",
     C: int = 32,
-    M: int = 256,
+    M: int | None = None,
     iters: int = 12,
 ) -> dict:
-    """Compare full 6-layer 18M training throughput & peak VRAM across T=512..8192 (fixed B*T=8192)."""
+    """Compare full 18M or 125M model training throughput & peak VRAM across sequence lengths (fixed B*T)."""
     amp_dtype = _select_amp_dtype(device)
     amp_on = amp_dtype != torch.float32
-    archs = [
-        "transformer_rope",
-        "tri_memory_v2_no_scratch",
-        "dual_memory_otm",
-        "dual_memory_otm_decay",
-        "dual_memory_otm_anchored",
-    ]
-    if has_official_fla():
-        archs.insert(1, "gdn_fla_hybrid")
+    if scale == "125m":
+        M_eff = 512 if M is None else int(M)
+        cfg = PublicModelConfig(
+            vocab_size=GPT2_VOCAB_PADDED,
+            d_model=768,
+            n_layers=12,
+            n_heads=12,
+            window_size=128,
+            chunk_size=C,
+            epi_bank_size=M_eff,
+            v2_p_tight=0.15,
+            v3_m_lo_frac=0.50,
+        )
+        archs = ["transformer_rope", "dual_memory_otm_anchored"]
+        if has_official_fla():
+            archs.insert(1, "gdn_fla_hybrid")
+    else:
+        M_eff = 256 if M is None else int(M)
+        cfg = PublicModelConfig(
+            vocab_size=GPT2_VOCAB_PADDED,
+            d_model=256,
+            n_layers=6,
+            n_heads=4,
+            window_size=64,
+            chunk_size=C,
+            epi_bank_size=M_eff,
+        )
+        archs = [
+            "transformer_rope",
+            "tri_memory_v2_no_scratch",
+            "dual_memory_otm",
+            "dual_memory_otm_decay",
+            "dual_memory_otm_anchored",
+        ]
+        if has_official_fla():
+            archs.insert(1, "gdn_fla_hybrid")
 
-    results: dict = {"total_tokens": total_tokens, "C": C, "M": M, "amp_dtype": str(amp_dtype), "by_T": {}}
-    cfg = PublicModelConfig(
-        vocab_size=GPT2_VOCAB_PADDED, d_model=256, n_layers=6, n_heads=4,
-        window_size=64, chunk_size=C, epi_bank_size=M,
-    )
+    results: dict = {
+        "scale": scale,
+        "total_tokens": total_tokens,
+        "d_model": cfg.d_model,
+        "n_layers": cfg.n_layers,
+        "n_heads": cfg.n_heads,
+        "window_size": cfg.window_size,
+        "C": C,
+        "M": M_eff,
+        "amp_dtype": str(amp_dtype),
+        "by_T": {},
+    }
 
     for T in lengths:
         B = max(1, total_tokens // T)
@@ -347,18 +390,20 @@ def bench_full_18m_scaling(
                 dt = time.perf_counter() - t0
                 tok_s = (iters * B * T) / max(1e-6, dt)
                 row[arch] = {
+                    "params_total": model.num_parameters(exclude_embeddings=False),
+                    "params_non_emb": model.num_parameters(exclude_embeddings=True),
                     "ms_per_step": round(dt * 1000.0 / iters, 2),
                     "tok_per_s": round(tok_s, 1),
                     "peak_vram_mib": round(peak_mib, 1),
                 }
                 print(
-                    f"  [18M T={T:4d} B={B:2d} {arch:<24}] {tok_s/1e3:5.1f}k tok/s | {dt*1000/iters:6.1f} ms | peak={peak_mib:6.1f} MiB",
+                    f"  [{scale.upper()} T={T:4d} B={B:2d} {arch:<24}] {tok_s/1e3:6.1f}k tok/s | {dt*1000/iters:6.1f} ms | peak={peak_mib:7.1f} MiB",
                     flush=True,
                 )
                 del model, opt, inp, tgt
             except RuntimeError as exc:
                 row[arch] = {"error": str(exc)[:160]}
-                print(f"  [18M T={T:4d} B={B:2d} {arch:<24}] ERR: {str(exc)[:100]}", flush=True)
+                print(f"  [{scale.upper()} T={T:4d} B={B:2d} {arch:<24}] ERR: {str(exc)[:100]}", flush=True)
             gc.collect()
             if device.type == "cuda":
                 torch.cuda.empty_cache()
@@ -369,10 +414,12 @@ def bench_full_18m_scaling(
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="auto")
+    ap.add_argument("--scale", choices=("18m", "125m"), default="18m")
     ap.add_argument("--swa-lengths", default="512,1024,2048,4096,8192,16384")
     ap.add_argument("--layer-lengths", default="512,1024,2048,4096,8192")
     ap.add_argument("--model-lengths", default="512,1024,2048,4096,8192")
     ap.add_argument("--total-tokens", type=int, default=8192)
+    ap.add_argument("--bank-size", type=int, default=None)
     ap.add_argument("--out", default="results/public_bench/public_otm_scaling_bench.json")
     args = ap.parse_args()
 
@@ -381,7 +428,7 @@ def main() -> None:
     layer_lens = tuple(int(x) for x in args.layer_lengths.split(",") if x.strip())
     model_lens = tuple(int(x) for x in args.model_lengths.split(",") if x.strip())
 
-    print(f"=== O(T*M*D) Compact Episodic + O(T*W*D) Flash SWA Parity & Scaling ({device}) ===", flush=True)
+    print(f"=== O(T*M*D) Compact Episodic + O(T*W*D) Flash SWA Parity & Scaling ({device}, scale={args.scale}) ===", flush=True)
     prev_tf32 = bool(torch.backends.cuda.matmul.allow_tf32) if device.type == "cuda" else False
     if device.type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = False
@@ -389,24 +436,35 @@ def main() -> None:
     print("SWA Parity:", json.dumps(swa_parity, indent=2), flush=True)
     parity = check_compact_cuda_parity(device)
     print("Compact Parity:", json.dumps(parity, indent=2), flush=True)
+    swa_H = 12 if args.scale == "125m" else 4
+    swa_W = 128 if args.scale == "125m" else 64
+    layer_D = 768 if args.scale == "125m" else 256
+    layer_H = 12 if args.scale == "125m" else 4
+    layer_M = (512 if args.scale == "125m" else 256) if args.bank_size is None else int(args.bank_size)
+
     if device.type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
     try:
-        swa_res = bench_swa_scaling(device, lengths=swa_lens, total_tokens=args.total_tokens)
-        layer_res = bench_layer_scaling(device, lengths=layer_lens, total_tokens=args.total_tokens)
-        model_res = bench_full_18m_scaling(device, lengths=model_lens, total_tokens=args.total_tokens)
+        swa_res = bench_swa_scaling(device, lengths=swa_lens, total_tokens=args.total_tokens, H=swa_H, D=64, W=swa_W)
+        layer_res = bench_layer_scaling(
+            device, lengths=layer_lens, total_tokens=args.total_tokens, D=layer_D, H=layer_H, M=layer_M
+        )
+        model_res = bench_full_model_scaling(
+            device, lengths=model_lens, total_tokens=args.total_tokens, scale=args.scale, M=args.bank_size
+        )
     finally:
         if device.type == "cuda":
             torch.backends.cuda.matmul.allow_tf32 = prev_tf32
 
     payload = {
         "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
+        "scale": args.scale,
         "swa_parity": swa_parity,
         "parity": parity,
         "swa_scaling": swa_res,
         "single_layer_scaling": layer_res,
-        "full_18m_scaling": model_res,
+        f"full_{args.scale}_scaling": model_res,
     }
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

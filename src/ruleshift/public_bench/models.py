@@ -83,6 +83,7 @@ class PublicModelConfig:
     v2_p_tight: float = 0.35
     v2_evict_consolidate: bool = False
     v3_noise_std: float = 0.05
+    v3_m_lo_frac: float = 0.125
 
     @property
     def head_dim(self) -> int:
@@ -876,6 +877,7 @@ class CompactEpisodicV3Layer(nn.Module):
         epi_write_thresh: float = 0.05,
         p_tight: float = 0.35,
         noise_std: float = 0.05,
+        m_lo_frac: float = 0.125,
         use_chunk_decay: bool = False,
         n_archive_heads: int = 0,
     ) -> None:
@@ -889,6 +891,7 @@ class CompactEpisodicV3Layer(nn.Module):
         self.epi_write_thresh = float(epi_write_thresh)
         self.p_tight = float(p_tight)
         self.noise_std = float(noise_std)
+        self.m_lo_frac = float(m_lo_frac)
         self.use_chunk_decay = bool(use_chunk_decay)
         self.n_archive_heads = int(n_archive_heads) if self.use_chunk_decay else 0
         if self.n_archive_heads < 0 or self.n_archive_heads >= n_heads:
@@ -995,7 +998,7 @@ class CompactEpisodicV3Layer(nn.Module):
             if eff_p_tight > 0.0 and M >= 8:
                 u_mode = torch.rand(B, H, device=u.device)
                 is_tight = u_mode < eff_p_tight
-                m_lo = max(4, min(M, T) // 8)
+                m_lo = max(4, int(min(M, T) * self.m_lo_frac))
                 m_hi = max(m_lo + 1, min(M, max(m_lo + 2, T // 3)))
                 if m_lo < M:
                     m_tight = torch.randint(m_lo, min(M, m_hi) + 1, (B, H), device=u.device)
@@ -1187,6 +1190,7 @@ class PublicBlock(nn.Module):
                 epi_write_thresh=cfg.epi_write_thresh,
                 p_tight=cfg.v2_p_tight,
                 noise_std=cfg.v3_noise_std,
+                m_lo_frac=cfg.v3_m_lo_frac,
                 use_chunk_decay=False,
             )
         elif mixer_type == "compact_epi_v3_decay":
@@ -1198,6 +1202,7 @@ class PublicBlock(nn.Module):
                 epi_write_thresh=cfg.epi_write_thresh,
                 p_tight=cfg.v2_p_tight,
                 noise_std=cfg.v3_noise_std,
+                m_lo_frac=cfg.v3_m_lo_frac,
                 use_chunk_decay=True,
                 n_archive_heads=0,
             )
@@ -1210,6 +1215,7 @@ class PublicBlock(nn.Module):
                 epi_write_thresh=cfg.epi_write_thresh,
                 p_tight=cfg.v2_p_tight,
                 noise_std=cfg.v3_noise_std,
+                m_lo_frac=cfg.v3_m_lo_frac,
                 use_chunk_decay=True,
                 n_archive_heads=(max(1, cfg.n_heads // 4) if cfg.n_heads > 1 else 0),
             )
@@ -1353,6 +1359,19 @@ class PublicSequenceLM(nn.Module):
             mixer = getattr(raw_blk, "mixer", None)
             if hasattr(mixer, "set_capacity_scale"):
                 mixer.set_capacity_scale(scale)
+
+    def set_rope_yarn_scale(self, scale: float, *, orig_max_len: int = 2048) -> None:
+        """Enable/reset YaRN (Peng et al., ICLR 2024) inference context scaling on full-RoPE attention layers.
+
+        Local sliding-window (`swa`) layers are intentionally kept unscaled (`rope_scale=1.0`) because their
+        attention span never exceeds `window_size`. Pass `scale=1.0` to restore exact native RoPE.
+        """
+        for blk in self.blocks:
+            raw_blk = getattr(blk, "_orig_mod", blk)
+            if getattr(raw_blk, "mixer_type", None) == "full_rope":
+                mixer = raw_blk.mixer
+                mixer.rope_scale = float(scale)
+                mixer.yarn_orig_max_len = int(orig_max_len)
 
     def forward(self, tokens: torch.Tensor) -> torch.Tensor:
         x = self.tok_emb(tokens)

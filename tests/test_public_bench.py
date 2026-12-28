@@ -643,3 +643,169 @@ def test_ampere_tf32_and_swa_tile_dispatch() -> None:
     assert _select_swa_tiles(major=8, dtype=torch.bfloat16, head_dim=128, window_size=64) == (32, 32)
     assert _select_swa_tiles(major=8, dtype=torch.bfloat16, head_dim=64, window_size=32) == (32, 32)
     assert _select_swa_tiles(major=7, dtype=torch.float16, head_dim=64, window_size=64) == (32, 32)
+
+
+def test_yarn_rope_scaling_streaming_parity_and_swa_isolation() -> None:
+    """Verify YaRN RoPE scaling keeps forward==forward_streaming parity, resets cleanly, and leaves SWA unscaled."""
+    torch.manual_seed(53)
+    cfg = PublicModelConfig(
+        vocab_size=256, d_model=64, n_layers=4, n_heads=4,
+        window_size=16, chunk_size=16, epi_bank_size=32, v3_m_lo_frac=0.50,
+    )
+    x = torch.randint(1, 256, (2, 128))
+    m_rope = build_public_model("transformer_rope", cfg).eval()
+    with torch.no_grad():
+        y_native = m_rope(x)
+        m_rope.set_rope_yarn_scale(4.0, orig_max_len=32)
+        y_yarn_par = m_rope(x)
+        y_yarn_str = m_rope.forward_streaming(x)
+        assert float((y_yarn_par - y_yarn_str).abs().max()) < 1e-5
+        assert float((y_yarn_par - y_native).abs().max()) > 1e-3
+        m_rope.set_rope_yarn_scale(1.0, orig_max_len=32)
+        y_reset = m_rope(x)
+        assert float((y_reset - y_native).abs().max()) < 1e-6
+
+    m_otm = build_public_model("dual_memory_otm_anchored", cfg).eval()
+    assert m_otm.blocks[1].mixer.m_lo_frac == 0.50
+    with torch.no_grad():
+        y0 = m_otm(x)
+        m_otm.set_rope_yarn_scale(4.0, orig_max_len=32)
+        y1 = m_otm(x)
+        assert float((y0 - y1).abs().max()) == 0.0
+
+
+def test_125m_meta_parameter_parity() -> None:
+    """Verify 125M config (`d=768, L=12, H=12, W=128, M=512`) achieves <1% non-embedding parameter parity."""
+    from ruleshift.public_bench.text_lm import GPT2_VOCAB_PADDED
+
+    cfg = PublicModelConfig(
+        vocab_size=GPT2_VOCAB_PADDED,
+        d_model=768,
+        n_layers=12,
+        n_heads=12,
+        window_size=128,
+        chunk_size=32,
+        epi_bank_size=512,
+        v2_p_tight=0.15,
+        v3_m_lo_frac=0.50,
+    )
+    with torch.device("meta"):
+        m_rope = build_public_model("transformer_rope", cfg)
+        m_otm = build_public_model("dual_memory_otm_anchored", cfg)
+    p_rope = m_rope.num_parameters(exclude_embeddings=True)
+    p_otm = m_otm.num_parameters(exclude_embeddings=True)
+    rel_diff = abs(p_rope - p_otm) / float(p_rope)
+    assert rel_diff < 0.01, f"125M non-embedding param mismatch: rope={p_rope}, otm={p_otm} ({rel_diff:.4%})"
+    assert 120_000_000 <= m_otm.num_parameters(exclude_embeddings=False) <= 135_000_000
+
+
+def _make_mock_word_encoder(vocab_limit: int = 50000):
+    """Deterministic offline word-level encoder (every single word encodes to 1 unique token ID)."""
+    table: dict[str, int] = {"\n": 1, ".\n": 2}
+
+    def _enc(text: str) -> list[int]:
+        if text in table:
+            return [table[text]]
+        toks = text.strip().split()
+        if not toks:
+            return [1]
+        ids: list[int] = []
+        for w in toks:
+            if w not in table:
+                table[w] = 10 + (len(table) % (vocab_limit - 20))
+            ids.append(table[w])
+        return ids
+
+    return _enc
+
+
+def test_fineweb_sharder_and_sequential_loader(tmp_path) -> None:
+    """Verify write_tokens_to_shard builds disjoint uint16 memmaps and SequentialMemmapLoader is exact-step deterministic."""
+    import numpy as np
+    from ruleshift.public_bench.fineweb import SequentialMemmapLoader, write_tokens_to_shard
+
+    enc = _make_mock_word_encoder()
+    docs = [
+        f"Document number {i}: scientific analysis of neural memory systems and associative recall over long contexts. "
+        * 12
+        for i in range(60)
+    ]
+    tr_path = tmp_path / "train.bin"
+    va_path = tmp_path / "val.bin"
+    tr_n, va_n = write_tokens_to_shard(
+        iter(docs),
+        train_path=tr_path,
+        val_path=va_path,
+        target_train_tokens=2048,
+        target_val_tokens=512,
+        batch_docs=10,
+        num_threads=2,
+        log_every_tokens=0,
+        encode_fn=enc,
+        eot_token=3,
+    )
+    assert tr_n == 2048 and va_n == 512
+    assert tr_path.stat().st_size == 2048 * 2
+    assert va_path.stat().st_size == 512 * 2
+
+    tr_mm = np.memmap(tr_path, dtype=np.uint16, mode="r", shape=(tr_n,))
+    loader = SequentialMemmapLoader(tr_mm, micro_batch=2, grad_accum=2, seq_len=64)
+    inp_a, tgt_a = loader.get_micro_batch(step=3, micro_idx=1)
+    inp_b, tgt_b = loader.get_micro_batch(step=3, micro_idx=1)
+    assert inp_a.shape == (2, 64) and tgt_a.shape == (2, 64)
+    assert torch.equal(inp_a, inp_b) and torch.equal(tgt_a, tgt_b)
+    # Contiguous causal shift check: tgt[:, :-1] == inp[:, 1:]
+    assert torch.equal(tgt_a[:, :-1], inp_a[:, 1:])
+
+
+def test_ruler_all_tasks_and_streaming_eval() -> None:
+    """Verify all 4 RULER tasks (s_niah, mk_niah, mv_niah, vt), train/eval split isolation, and streaming evaluation."""
+    import numpy as np
+    from ruleshift.public_bench.ruler import (
+        RULER_TASKS,
+        RulerVocabPools,
+        evaluate_ruler_suite,
+        evaluate_streaming_ppl_multi_length,
+        generate_ruler_batch,
+    )
+
+    enc = _make_mock_word_encoder(vocab_limit=512)
+    pools = RulerVocabPools(enc)
+    hay = np.asarray(enc("The quick brown fox jumps over the lazy dog near the quiet river. " * 200), dtype=np.uint16)
+
+    for split in ("train", "eval"):
+        for task in RULER_TASKS:
+            rng = np.random.default_rng(77)
+            rb = generate_ruler_batch(task, hay, pools, batch_size=2, seq_len=256, rng=rng, split=split)
+            assert rb.inputs.shape == (2, 256)
+            assert rb.targets.shape == (2, 256)
+            assert rb.answer_len == 2
+            assert int(rb.answer_mask.sum()) == 2 * rb.answer_len
+            assert bool(rb.answer_mask[:, -2:].all()) and not bool(rb.answer_mask[:, :-2].any())
+            # Exact causal shift on targets
+            assert torch.equal(rb.targets[:, :-1], rb.inputs[:, 1:])
+            if task == "mv_niah":
+                assert rb.stale_targets is not None and rb.stale_targets.shape == (2, 2)
+                gold = rb.targets[:, -2:]
+                assert not bool((rb.stale_targets == gold).all(dim=-1).any())
+
+    # Smoke test streaming PPL & RULER eval (including YaRN pass on transformer_rope)
+    cfg = PublicModelConfig(
+        vocab_size=512, d_model=32, n_layers=2, n_heads=2,
+        window_size=16, chunk_size=16, epi_bank_size=32,
+    )
+    for arch in ("transformer_rope", "dual_memory_otm_anchored"):
+        m = build_public_model(arch, cfg).eval()
+        ppl = evaluate_streaming_ppl_multi_length(
+            m, hay, lengths=(128, 256), n_seqs_by_len={128: 2, 256: 2},
+            device=torch.device("cpu"), amp_dtype=torch.float32,
+            yarn_orig_max_len=(128 if arch == "transformer_rope" else None),
+        )
+        assert ppl["128"]["ppl_all"] > 0.0 and ppl["256"]["ppl_second_half"] > 0.0
+        res = evaluate_ruler_suite(
+            m, hay, pools, lengths=(256,), n_samples_per_task=2,
+            device=torch.device("cpu"), amp_dtype=torch.float32,
+            yarn_orig_max_len=(128 if arch == "transformer_rope" else None),
+        )
+        assert set(RULER_TASKS).issubset(set(res["256"].keys()))
+        assert "stale_err" in res["256"]["mv_niah"]

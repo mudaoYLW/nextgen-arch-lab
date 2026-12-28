@@ -155,6 +155,12 @@ def ref_compact_episodic_memory(
 if HAS_TRITON:
 
     @triton.jit
+    def _dot_tc(a, b, USE_BF16_TC: tl.constexpr, DOT_PREC: tl.constexpr):
+        if USE_BF16_TC:
+            return tl.dot(a.to(tl.bfloat16), b.to(tl.bfloat16), out_dtype=tl.float32)
+        return tl.dot(a, b, input_precision=DOT_PREC)
+
+    @triton.jit
     def _compact_bank_build_fwd_kernel(
         K_ptr, W_ptr, Eta_ptr, Tau_ptr, Gamma_ptr, Meff_ptr, Noise_ptr,
         BankIdx_ptr, BankW_ptr, MergeSrc_ptr, HazAll_ptr,
@@ -173,6 +179,7 @@ if HAS_TRITON:
         BLOCK_M: tl.constexpr,
         HAS_NOISE: tl.constexpr,
         DOT_PREC: tl.constexpr,
+        USE_BF16_TC: tl.constexpr,
     ):
         bh = tl.program_id(0)
         h = bh % H
@@ -223,7 +230,7 @@ if HAS_TRITON:
                             mask=mask_m[:, None],
                             other=0.0,
                         ).to(tl.float32)
-                        sim = tl.dot(k_c, tl.trans(k_m), input_precision=DOT_PREC)
+                        sim = _dot_tc(k_c, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
                         s_ow = tl.maximum((sim - tau_h) * ow_scale, 0.0)
                         haz_m = tl.sum(ew_c[:, None] * s_ow, axis=0)
                         haz_m = tl.where(bw_m > 0.0, haz_m, 0.0)
@@ -302,6 +309,7 @@ if HAS_TRITON:
         D: tl.constexpr,
         BLOCK_M: tl.constexpr,
         DOT_PREC: tl.constexpr,
+        USE_BF16_TC: tl.constexpr,
     ):
         bh = tl.program_id(0)
         ci = tl.program_id(1)
@@ -341,11 +349,11 @@ if HAS_TRITON:
                     mask=mask_m[:, None],
                     other=0.0,
                 ).to(tl.float32)
-                sim = tl.dot(q_i, tl.trans(k_m), input_precision=DOT_PREC)
+                sim = _dot_tc(q_i, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
                 z = tl.maximum(tl.minimum(beta_h * (sim - 1.0), 0.0), -30.0)
                 att = tl.exp(z) * w_m[None, :]
                 acc_ws += tl.sum(att, axis=1)
-                acc_y += tl.dot(att, v_m, input_precision=DOT_PREC)
+                acc_y += _dot_tc(att, v_m, USE_BF16_TC, DOT_PREC)
 
         y_i = acc_y / (acc_ws[:, None] + 1e-6)
         tl.store(Y_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd, y_i)
@@ -366,6 +374,7 @@ if HAS_TRITON:
         D: tl.constexpr,
         BLOCK_M: tl.constexpr,
         DOT_PREC: tl.constexpr,
+        USE_BF16_TC: tl.constexpr,
     ):
         bh = tl.program_id(0)
         ci = tl.program_id(1)
@@ -414,13 +423,13 @@ if HAS_TRITON:
                     mask=mask_m[:, None],
                     other=0.0,
                 ).to(tl.float32)
-                sim = tl.dot(q_i, tl.trans(k_m), input_precision=DOT_PREC)
+                sim = _dot_tc(q_i, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
                 raw_z = beta_h * (sim - 1.0)
                 z = tl.maximum(tl.minimum(raw_z, 0.0), -30.0)
                 kern = tl.exp(z)
                 att = kern * w_m[None, :]
 
-                dA = tl.dot(dy_scaled, tl.trans(v_m), input_precision=DOT_PREC) + base_i[:, None]
+                dA = _dot_tc(dy_scaled, tl.trans(v_m), USE_BF16_TC, DOT_PREC) + base_i[:, None]
                 d_wm = tl.sum(dA * kern, axis=0)
                 tl.store(
                     dBankW_ptr + bh * stride_bb + ci * stride_bc + offs_m * stride_bm,
@@ -430,11 +439,11 @@ if HAS_TRITON:
 
                 active = ((raw_z > -30.0) & (raw_z < 0.0)).to(tl.float32)
                 dz = dA * att * active
-                d_qi += beta_h * tl.dot(dz, k_m, input_precision=DOT_PREC)
+                d_qi += beta_h * _dot_tc(dz, k_m, USE_BF16_TC, DOT_PREC)
                 d_beta_acc += tl.sum(dz * (sim - 1.0))
 
-                d_km = beta_h * tl.dot(tl.trans(dz), q_i, input_precision=DOT_PREC)
-                d_vm = tl.dot(tl.trans(att), dy_scaled, input_precision=DOT_PREC)
+                d_km = beta_h * _dot_tc(tl.trans(dz), q_i, USE_BF16_TC, DOT_PREC)
+                d_vm = _dot_tc(tl.trans(att), dy_scaled, USE_BF16_TC, DOT_PREC)
                 active_slot = (w_m > 0.0) & mask_m
                 tl.atomic_add(
                     dK_ptr + bh * stride_qb + idx_m[:, None] * stride_qt + offs_d[None, :] * stride_qd,
@@ -550,6 +559,7 @@ if HAS_TRITON:
         D: tl.constexpr,
         BLOCK_M: tl.constexpr,
         DOT_PREC: tl.constexpr,
+        USE_BF16_TC: tl.constexpr,
     ):
         bh = tl.program_id(0)
         ci = tl.program_id(1)
@@ -595,7 +605,7 @@ if HAS_TRITON:
                     mask=mask_m[:, None],
                     other=0.0,
                 ).to(tl.float32)
-                sim = tl.dot(k_c, tl.trans(k_m), input_precision=DOT_PREC)
+                sim = _dot_tc(k_c, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
                 raw_ow = (sim - tau_h) * ow_scale
                 s_ow = tl.maximum(raw_ow, 0.0)
                 active_slot = (bw_m > 0.0) & mask_m
@@ -605,8 +615,8 @@ if HAS_TRITON:
                 d_wc += eta_h * tl.sum(s_ow * gh_m[None, :], axis=1)
 
                 ds_ow = eta_h * w_c[:, None] * gh_m[None, :] * active
-                d_kc += ow_scale * tl.dot(ds_ow, k_m, input_precision=DOT_PREC)
-                d_km = ow_scale * tl.dot(tl.trans(ds_ow), k_c, input_precision=DOT_PREC)
+                d_kc += ow_scale * _dot_tc(ds_ow, k_m, USE_BF16_TC, DOT_PREC)
+                d_km = ow_scale * _dot_tc(tl.trans(ds_ow), k_c, USE_BF16_TC, DOT_PREC)
                 dr_dtau = tl.where(denom > 0.05, ow_scale * (sim - 1.0) / denom, -ow_scale)
                 d_tau_acc += tl.sum(ds_ow * dr_dtau)
 
@@ -647,6 +657,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         m_eff_bh: torch.Tensor | None,
         noise_scores: torch.Tensor | None,
         dot_prec: str,
+        use_bf16_tc: bool,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         B, H, T, D = q.shape
         C = int(chunk_size)
@@ -711,7 +722,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
                 msrc_bh.stride(0), msrc_bh.stride(1), msrc_bh.stride(2),
                 noise_bh.stride(0), noise_bh.stride(1), noise_bh.stride(2),
                 H=H, N_c=N_c, M=M, C=C, D=D, P=P, BLOCK_M=block_m,
-                HAS_NOISE=has_noise, DOT_PREC=dot_prec,
+                HAS_NOISE=has_noise, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
             )
 
         # Launch 2: Parallel O(T * M * D) Compact Episodic RBF Read across ALL (BH, N_c) chunks
@@ -728,7 +739,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
             q_bh.stride(0), q_bh.stride(1), q_bh.stride(2),
             bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
             ws_bh.stride(0), ws_bh.stride(1),
-            H=H, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec,
+            H=H, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
         )
 
         ctx.save_for_backward(
@@ -745,6 +756,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         ctx.has_gamma = has_gamma
         ctx.gamma_shape = chunk_decay.shape if chunk_decay is not None else None
         ctx.dot_prec = dot_prec
+        ctx.use_bf16_tc = use_bf16_tc
         return y, w_sum.unsqueeze(-1)
 
     @staticmethod
@@ -764,6 +776,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         dev = q_c.device
         block_m = _pick_block_m(M)
         dot_prec = ctx.dot_prec
+        use_bf16_tc = ctx.use_bf16_tc
 
         dy_c = d_y.contiguous().float()
         dws_c = d_wsum.squeeze(-1).contiguous().float()
@@ -800,7 +813,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
             q_bh.stride(0), q_bh.stride(1), q_bh.stride(2),
             bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
             ws_bh.stride(0), ws_bh.stride(1),
-            H=H, N_c=N_c, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec,
+            H=H, N_c=N_c, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
         )
 
         # Launch 4: Zero-Python-loop Fused Reverse Weight Scan (via 1 vectorized inverse-slot scatter)
@@ -846,7 +859,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
                 w_bh.stride(0), w_bh.stride(1),
                 bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
                 gh_bh.stride(0), gh_bh.stride(1), gh_bh.stride(2),
-                H=H, N_upd=n_upd, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec,
+                H=H, N_upd=n_upd, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
             )
 
         d_k = d_k_atomic + d_k_chunk
@@ -855,7 +868,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         d_eta = d_eta_part.view(B, H, n_upd).sum(dim=(0, 2)).view(ctx.eta_shape)
         d_tau = d_tau_part.view(B, H, n_upd).sum(dim=(0, 2)).view(ctx.tau_shape)
         d_gamma = d_gamma_part.view(B, H).sum(dim=0).view(ctx.gamma_shape) if ctx.has_gamma else None
-        return d_q, d_k, d_v, d_w, d_beta, d_eta, d_tau, d_gamma, None, None, None, None, None
+        return d_q, d_k, d_v, d_w, d_beta, d_eta, d_tau, d_gamma, None, None, None, None, None, None
 
 
 def _is_power_of_two(n: int) -> bool:
@@ -883,12 +896,15 @@ def fused_compact_episodic_memory(
     m_eff_bh: torch.Tensor | None = None,
     noise_scores: torch.Tensor | None = None,
     allow_tf32: bool | None = None,
+    use_bf16_tc: bool | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Zero-Python-loop O(T * M * D) compact episodic memory on CUDA via Triton (exact PyTorch fallback on CPU).
 
-    When `allow_tf32 is None` (default), follows `torch.backends.cuda.matmul.allow_tf32` on Ampere/Hopper (`sm_80+`),
-    unlocking TF32 Tensor Cores during A100/H100 training while preserving strict `'ieee'` FP32 on Turing (`sm_75`)
-    or whenever `allow_tf32=False` is passed explicitly (e.g. numerical parity checks).
+    On Ampere/Hopper GPUs (`sm_80+`, e.g. A100/L4/H100):
+      - Automatically uses BF16 Tensor Core matmuls (`out_dtype=fp32`, preserving exact FP32 dynamic range &
+        state accumulation) whenever BF16 autocast is active or `q` is BF16 (unless `use_bf16_tc=False`).
+      - In pure FP32 mode, follows `torch.backends.cuda.matmul.allow_tf32` when `allow_tf32 is None`,
+        while preserving strict `'ieee'` FP32 on Turing (`sm_75`) or whenever `allow_tf32=False`.
     """
     _, _, T, D = q.shape
     C = int(chunk_size)
@@ -903,9 +919,16 @@ def fused_compact_episodic_memory(
         and (M + C) <= 1024
     ):
         major, _ = torch.cuda.get_device_capability(q.device)
+        if use_bf16_tc is None:
+            bf16_autocast = torch.is_autocast_enabled("cuda") and (
+                torch.get_autocast_dtype("cuda") == torch.bfloat16
+            )
+            use_bf16 = (major >= 8) and (q.dtype == torch.bfloat16 or bf16_autocast)
+        else:
+            use_bf16 = bool(use_bf16_tc) and (major >= 8)
         dot_prec = _resolve_dot_prec(allow_tf32, major)
         return _FusedCompactEpisodicMemoryFn.apply(
-            q, k, v, w, epi_beta, eta_ow, tau_ow, chunk_decay, C, M, m_eff_bh, noise_scores, dot_prec
+            q, k, v, w, epi_beta, eta_ow, tau_ow, chunk_decay, C, M, m_eff_bh, noise_scores, dot_prec, use_bf16
         )
     if HAS_TRITON and q.is_cuda:
         warnings.warn(
