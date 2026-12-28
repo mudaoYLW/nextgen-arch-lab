@@ -516,3 +516,139 @@ def test_v3_training_schedules_and_smoke_probe_end_to_end(tmp_path: Path) -> Non
     # Mismatched eval_depths raises ValueError
     with pytest.raises(ValueError, match="eval_depths"):
         run_b3_probe.merge_solver_shards([str(shard_a), str(shard_b)], eval_depths=(1, 2, 4, 8))
+
+
+def test_segmented_resume_bit_identical_to_uninterrupted(tmp_path: Path) -> None:
+    """Prove 2 + 2 segmented checkpoint resume produces BIT-IDENTICAL weights, loss, and logits vs uninterrupted 4 steps."""
+    cfg = TrackBV3Config()
+    ds = DepthStratifiedMaze(
+        grid_size=9,
+        seed=5555,
+        split_sizes={"train": 21, "val_id": 7, "ood_med": 5, "ood_deep": 7},
+    )
+    eval_depths = (1, 2, 4)
+
+    # 1) Uninterrupted 4-step baseline
+    rec_full, model_full = run_b3_probe.train_single_v3_solver(
+        "dual_semiring_recall_loop",
+        ds,
+        cfg=cfg,
+        seed=42,
+        steps=4,
+        total_steps=4,
+        stop_at_step=4,
+        batch_size=8,
+        eval_batch_size=16,
+        lr=1.5e-3,
+        eval_depths=eval_depths,
+        quiet=True,
+        return_model=True,
+    )
+
+    # 2) Segmented run: steps 0..2 (skip_eval=True) -> save_resume_ckpt -> resume steps 2..4 (full eval)
+    resume_file = tmp_path / "dual_s42_step2.pt"
+    rec_seg1 = run_b3_probe.train_single_v3_solver(
+        "dual_semiring_recall_loop",
+        ds,
+        cfg=cfg,
+        seed=42,
+        steps=4,
+        total_steps=4,
+        stop_at_step=2,
+        save_resume_ckpt=resume_file,
+        skip_eval=True,
+        batch_size=8,
+        eval_batch_size=16,
+        lr=1.5e-3,
+        eval_depths=eval_depths,
+        quiet=True,
+        return_model=False,
+    )
+    assert resume_file.exists()
+    assert rec_seg1["step"] == 2 and rec_seg1["total_steps"] == 4 and rec_seg1["eval"] == {}
+
+    rec_seg2, model_seg2 = run_b3_probe.train_single_v3_solver(
+        "dual_semiring_recall_loop",
+        ds,
+        cfg=cfg,
+        seed=42,
+        steps=4,
+        total_steps=4,
+        stop_at_step=4,
+        resume_ckpt=resume_file,
+        save_resume_ckpt=tmp_path / "dual_s42_step4.pt",
+        skip_eval=False,
+        batch_size=8,
+        eval_batch_size=16,
+        lr=1.5e-3,
+        eval_depths=eval_depths,
+        quiet=True,
+        return_model=True,
+    )
+
+    # Bit-for-bit identical weights (`torch.equal`) across EVERY parameter!
+    sd_full = model_full.state_dict()
+    sd_seg = model_seg2.state_dict()
+    assert list(sd_full.keys()) == list(sd_seg.keys())
+    for k in sd_full:
+        assert torch.equal(sd_full[k], sd_seg[k]), f"Parameter {k!r} drifted after segmented resume!"
+
+    # Bit-for-bit identical final training loss and eval logits!
+    assert rec_full["final_train_loss"] == rec_seg2["final_train_loss"]
+    assert rec_full["eval"] == rec_seg2["eval"]
+
+    grid_val = torch.from_numpy(ds.splits["val_id"].grids).long()
+    model_full.eval()
+    model_seg2.eval()
+    with torch.no_grad():
+        logits_full = model_full(grid_val, num_steps=4, return_trace=False)
+        logits_seg = model_seg2(grid_val, num_steps=4, return_trace=False)
+    assert isinstance(logits_full, torch.Tensor) and isinstance(logits_seg, torch.Tensor)
+    assert torch.equal(logits_full, logits_seg)
+
+    # 3) Verify strict resume mismatch guards (arm, seed, total_steps, lr)
+    with pytest.raises(ValueError, match="arm mismatch"):
+        run_b3_probe.train_single_v3_solver(
+            "softmax_recall_loop", ds, cfg=cfg, seed=42, steps=4, total_steps=4, stop_at_step=4,
+            resume_ckpt=resume_file, batch_size=8, lr=1.5e-3, quiet=True,
+        )
+    with pytest.raises(ValueError, match="seed mismatch"):
+        run_b3_probe.train_single_v3_solver(
+            "dual_semiring_recall_loop", ds, cfg=cfg, seed=123, steps=4, total_steps=4, stop_at_step=4,
+            resume_ckpt=resume_file, batch_size=8, lr=1.5e-3, quiet=True,
+        )
+    with pytest.raises(ValueError, match="total_steps mismatch"):
+        run_b3_probe.train_single_v3_solver(
+            "dual_semiring_recall_loop", ds, cfg=cfg, seed=42, steps=8, total_steps=8, stop_at_step=4,
+            resume_ckpt=resume_file, batch_size=8, lr=1.5e-3, quiet=True,
+        )
+    with pytest.raises(ValueError, match="config mismatch"):
+        run_b3_probe.train_single_v3_solver(
+            "dual_semiring_recall_loop", ds, cfg=cfg, seed=42, steps=4, total_steps=4, stop_at_step=4,
+            resume_ckpt=resume_file, batch_size=8, lr=3e-3, quiet=True,
+        )
+
+    # 4) Verify CLI round-trip with --total-steps / --stop-at-step / --skip-eval / --resume-ckpt
+    cli_cache = tmp_path / "cli_cache.npz"
+    cli_r1 = tmp_path / "cli_resume_2.pt"
+    cli_shard = tmp_path / "cli_final_shard.json"
+    cli_partial_shard = tmp_path / "cli_partial_shard.json"
+    cli_common = [
+        "--stage", "solvers", "--arms", "dual_semiring_recall_loop", "--seeds", "42",
+        "--total-steps", "4", "--batch-size", "8", "--eval-batch-size", "16",
+        "--eval-depths", "1,2,4", "--n-train", "14", "--n-val-id", "7", "--n-ood-med", "5", "--n-ood-deep", "7",
+        "--cache-dataset", str(cli_cache), "--threads", "2", "--quiet",
+    ]
+    run_b3_probe.main(
+        cli_common + ["--stop-at-step", "2", "--skip-eval", "--save-resume-ckpt", str(cli_r1), "--shard-out", str(cli_partial_shard)]
+    )
+    run_b3_probe.main(
+        cli_common + ["--stop-at-step", "4", "--resume-ckpt", str(cli_r1), "--shard-out", str(cli_shard)]
+    )
+    # Merging an unevaluated/incomplete shard MUST raise ValueError
+    with pytest.raises(ValueError, match="unevaluated|incomplete"):
+        run_b3_probe.merge_solver_shards([str(cli_partial_shard)], eval_depths=(1, 2, 4))
+    # Merging completed final shard succeeds cleanly
+    merged = run_b3_probe.merge_solver_shards([str(cli_shard)], eval_depths=(1, 2, 4))
+    assert merged["config"]["steps"] == 4 and merged["config"]["total_steps"] == 4
+

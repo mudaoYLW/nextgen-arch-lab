@@ -117,8 +117,8 @@ def _within_maze_step_spearman(signals_2d: np.ndarray, errors_2d: np.ndarray) ->
     return (float(np.mean(rhos)) if rhos else 0.0), (len(rhos) / float(n_mazes))
 
 
-def _cosine_lr(step: int, total_steps: int, base_lr: float, warmup_frac: float = 0.05, min_ratio: float = 0.05) -> float:
-    warmup = max(1, int(round(total_steps * warmup_frac)))
+def _cosine_lr(step: int, total_steps: int, base_lr: float, min_ratio: float = 0.05) -> float:
+    warmup = max(1, min(100, int(total_steps) // 10))
     if step < warmup:
         return base_lr * float(step + 1) / float(warmup)
     if total_steps <= warmup:
@@ -349,6 +349,11 @@ def train_single_v3_solver(
     cfg: TrackBV3Config,
     seed: int,
     steps: int,
+    total_steps: int | None = None,
+    stop_at_step: int | None = None,
+    resume_ckpt: str | Path | None = None,
+    save_resume_ckpt: str | Path | None = None,
+    skip_eval: bool = False,
     batch_size: int = 32,
     eval_batch_size: int = 64,
     lr: float = 1.5e-3,
@@ -360,7 +365,14 @@ def train_single_v3_solver(
     quiet: bool = False,
     return_model: bool = False,
 ) -> dict[str, Any] | tuple[dict[str, Any], BaseV3MazeSolver]:
-    """Train one Track B Math v3 solver with identical per-seed batch stream across all 3 arms."""
+    """Train one Track B Math v3 solver with bit-exact segmented checkpoint resume support."""
+    t_max = int(steps) if total_steps is None else int(total_steps)
+    target_step = t_max if stop_at_step is None else int(stop_at_step)
+    if t_max < 1:
+        raise ValueError(f"total_steps must be >= 1, got {t_max}")
+    if target_step < 0 or target_step > t_max:
+        raise ValueError(f"stop_at_step={target_step} must lie in [0, total_steps={t_max}]")
+
     torch.manual_seed(seed)
     np.random.seed(seed)
 
@@ -372,14 +384,51 @@ def train_single_v3_solver(
     n_train = len(train_split)
     batch_rng = np.random.default_rng(seed * 10007 + 13)
     depth_rng = torch.Generator(device="cpu").manual_seed(seed * 31337 + 7)
+    model_cfg_dict = {f.name: getattr(cfg, f.name) for f in cfg.__dataclass_fields__.values()}
 
-    model.train()
-    t0 = time.perf_counter()
+    start_step = 0
+    prev_train_sec = 0.0
     last_stats: dict[str, float] = {}
     loss_history: list[float] = []
 
-    for step in range(steps):
-        cur_lr = _cosine_lr(step, steps, lr)
+    if resume_ckpt is not None:
+        ckpt = torch.load(resume_ckpt, map_location=device, weights_only=False)
+        if str(ckpt["arm"]) != arm_name:
+            raise ValueError(f"Resume arm mismatch: ckpt={ckpt['arm']!r} != requested={arm_name!r}")
+        if int(ckpt["seed"]) != int(seed):
+            raise ValueError(f"Resume seed mismatch: ckpt={ckpt['seed']} != requested={seed}")
+        if int(ckpt["total_steps"]) != t_max:
+            raise ValueError(f"Resume total_steps mismatch: ckpt={ckpt['total_steps']} != requested={t_max}")
+        ck_cfg = ckpt["config"]
+        for key, expected in (
+            ("batch_size", int(batch_size)),
+            ("lr", float(lr)),
+            ("weight_decay", float(weight_decay)),
+            ("grad_clip", float(grad_clip)),
+            ("model_config", model_cfg_dict),
+        ):
+            if ck_cfg.get(key) != expected:
+                raise ValueError(f"Resume config mismatch on {key!r}: ckpt={ck_cfg.get(key)!r} != requested={expected!r}")
+
+        start_step = int(ckpt["step"])
+        if target_step < start_step:
+            raise ValueError(f"stop_at_step={target_step} < resumed step={start_step}")
+
+        model.load_state_dict(ckpt["model_state_dict"])
+        optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+        torch.set_rng_state(ckpt["torch_rng_state"])
+        np.random.set_state(ckpt["np_rng_state"])
+        batch_rng.bit_generator.state = ckpt["batch_rng_state"]
+        depth_rng.set_state(ckpt["depth_rng_state"])
+        loss_history = [float(x) for x in ckpt["train_losses"]]
+        prev_train_sec = float(ckpt["elapsed_train_sec"])
+        last_stats = dict(ckpt.get("last_stats", {}))
+
+    model.train()
+    t0 = time.perf_counter()
+
+    for step in range(start_step, target_step):
+        cur_lr = _cosine_lr(step, t_max, lr)
         for pg in optimizer.param_groups:
             pg["lr"] = cur_lr
 
@@ -397,55 +446,106 @@ def train_single_v3_solver(
         last_stats = stats
         loss_history.append(float(loss.detach().item()))
 
-    train_sec = time.perf_counter() - t0
+    seg_train_sec = time.perf_counter() - t0
+    train_sec = prev_train_sec + seg_train_sec
+    completed_step = target_step
+
+    if save_resume_ckpt is not None:
+        rpath = Path(save_resume_ckpt)
+        rpath.parent.mkdir(parents=True, exist_ok=True)
+        warmup = max(1, min(100, t_max // 10))
+        resume_payload = {
+            "arm": arm_name,
+            "seed": int(seed),
+            "step": int(completed_step),
+            "total_steps": int(t_max),
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "scheduler_state_dict": {
+                "step": int(completed_step),
+                "total_steps": int(t_max),
+                "base_lr": float(lr),
+                "warmup": int(warmup),
+                "min_ratio": 0.05,
+            },
+            "torch_rng_state": torch.get_rng_state(),
+            "np_rng_state": np.random.get_state(),
+            "batch_rng_state": batch_rng.bit_generator.state,
+            "depth_rng_state": depth_rng.get_state(),
+            "train_losses": list(loss_history),
+            "last_stats": dict(last_stats),
+            "elapsed_train_sec": float(train_sec),
+            "config": {
+                "batch_size": int(batch_size),
+                "lr": float(lr),
+                "weight_decay": float(weight_decay),
+                "grad_clip": float(grad_clip),
+                "model_config": model_cfg_dict,
+            },
+        }
+        torch.save(resume_payload, rpath)
 
     ckpt_path: str | None = None
-    if save_ckpt_dir is not None:
+    if save_ckpt_dir is not None and completed_step == t_max:
         cdir = Path(save_ckpt_dir)
         cdir.mkdir(parents=True, exist_ok=True)
         cfile = cdir / f"{arm_name}_s{seed}.pt"
-        torch.save({"arm": arm_name, "seed": seed, "state_dict": model.state_dict()}, cfile)
+        torch.save({"arm": arm_name, "seed": seed, "step": completed_step, "state_dict": model.state_dict()}, cfile)
         ckpt_path = str(cfile)
 
-    eval_t0 = time.perf_counter()
     eval_results: dict[str, Any] = {}
-    for split_name in ("val_id", "ood_med", "ood_deep"):
-        if split_name in dataset.splits:
-            eval_results[split_name] = evaluate_v3_solver_on_split(
-                model,
-                dataset.splits[split_name],
-                eval_depths=eval_depths,
-                batch_size=eval_batch_size,
-                device=device,
-            )
-    eval_sec = time.perf_counter() - eval_t0
-
-    sorted_depths = tuple(sorted(set(int(r) for r in eval_depths)))
     scaling_summary: dict[str, Any] = {}
-    for split_name, res in eval_results.items():
-        by_mode = {
-            mode: _compute_v3_scaling_summary(mode_map, sorted_depths)
-            for mode, mode_map in res["modes"].items()
-        }
-        scaling_summary[split_name] = {
-            "primary_mode": "final",
-            **by_mode["final"],
-            "by_mode": by_mode,
-        }
+    eval_sec = 0.0
+    sorted_depths = tuple(sorted(set(int(r) for r in eval_depths)))
+
+    if not skip_eval:
+        eval_t0 = time.perf_counter()
+        for split_name in ("val_id", "ood_med", "ood_deep"):
+            if split_name in dataset.splits:
+                eval_results[split_name] = evaluate_v3_solver_on_split(
+                    model,
+                    dataset.splits[split_name],
+                    eval_depths=eval_depths,
+                    batch_size=eval_batch_size,
+                    device=device,
+                )
+        eval_sec = time.perf_counter() - eval_t0
+
+        for split_name, res in eval_results.items():
+            by_mode = {
+                mode: _compute_v3_scaling_summary(mode_map, sorted_depths)
+                for mode, mode_map in res["modes"].items()
+            }
+            scaling_summary[split_name] = {
+                "primary_mode": "final",
+                **by_mode["final"],
+                "by_mode": by_mode,
+            }
 
     if not quiet:
-        r_hi = 32 if 32 in sorted_depths else sorted_depths[-1]
-        vi = eval_results["val_id"]["modes"]["final"][str(r_hi)]["exact_match"] if "val_id" in eval_results else 0.0
-        od = eval_results["ood_deep"]["modes"]["final"][str(r_hi)]["exact_match"] if "ood_deep" in eval_results else 0.0
-        print(
-            f"[seed={seed}] {arm_name:25s} | steps={steps} | train={train_sec:.1f}s eval={eval_sec:.1f}s | "
-            f"loss={loss_history[-1] if loss_history else 0.0:.4f} | val_id@R{r_hi}={vi:.3f} ood_deep@R{r_hi}={od:.3f}",
-            flush=True,
-        )
+        if eval_results:
+            r_hi = 32 if 32 in sorted_depths else sorted_depths[-1]
+            vi = eval_results["val_id"]["modes"]["final"][str(r_hi)]["exact_match"] if "val_id" in eval_results else 0.0
+            od = eval_results["ood_deep"]["modes"]["final"][str(r_hi)]["exact_match"] if "ood_deep" in eval_results else 0.0
+            print(
+                f"[seed={seed}] {arm_name:25s} | step={completed_step}/{t_max} | "
+                f"train={train_sec:.1f}s (seg={seg_train_sec:.1f}s) eval={eval_sec:.1f}s | "
+                f"loss={loss_history[-1] if loss_history else 0.0:.4f} | val_id@R{r_hi}={vi:.3f} ood_deep@R{r_hi}={od:.3f}",
+                flush=True,
+            )
+        else:
+            print(
+                f"[seed={seed}] {arm_name:25s} | step={completed_step}/{t_max} | "
+                f"train={train_sec:.1f}s (seg={seg_train_sec:.1f}s) [skip_eval] | "
+                f"loss={loss_history[-1] if loss_history else 0.0:.4f}",
+                flush=True,
+            )
 
     rec = {
         "arm": arm_name,
         "seed": int(seed),
+        "step": int(completed_step),
+        "total_steps": int(t_max),
         "params": model.param_summary(),
         "train_seconds": round(train_sec, 3),
         "eval_seconds": round(eval_sec, 3),
@@ -961,7 +1061,7 @@ def merge_solver_shards(shard_specs: list[str], *, eval_depths: tuple[int, ...])
     if not paths:
         raise ValueError("No shard files matched --merge-shards")
 
-    parity_config_keys = ("steps", "batch_size", "lr", "weight_decay", "grad_clip", "eval_depths")
+    parity_config_keys = ("steps", "total_steps", "batch_size", "lr", "weight_decay", "grad_clip", "eval_depths")
     ref: dict[str, Any] | None = None
     per_arm: dict[str, list[dict[str, Any]]] = {}
     all_seeds: set[int] = set()
@@ -987,6 +1087,12 @@ def merge_solver_shards(shard_specs: list[str], *, eval_depths: tuple[int, ...])
 
         for arm, runs in d["per_seed"].items():
             for r in runs:
+                if not r.get("eval"):
+                    raise ValueError(f"Shard {p} contains an unevaluated (--skip-eval) run for {(arm, r['seed'])}")
+                if "step" in r and "total_steps" in r and int(r["step"]) != int(r["total_steps"]):
+                    raise ValueError(
+                        f"Shard {p} is incomplete ({r['step']}/{r['total_steps']} steps) for {(arm, r['seed'])}"
+                    )
                 pair = (str(arm), int(r["seed"]))
                 if pair in seen_pairs:
                     raise ValueError(f"Duplicate (arm, seed) pair {pair} encountered while merging {p}")
@@ -1038,7 +1144,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"Comma-separated v3 solver arms or 'all'. Choices: {','.join(TRACK_B_V3_SOLVERS)}",
     )
     parser.add_argument("--seeds", type=str, default="42,123,777", help="Comma-separated random seeds")
-    parser.add_argument("--steps", type=int, default=1200, help="Solver training steps per arm per seed")
+    parser.add_argument("--steps", type=int, default=1200, help="Default solver training steps per arm per seed")
+    parser.add_argument(
+        "--total-steps",
+        type=int,
+        default=None,
+        help="Total cosine-schedule horizon T_max (defaults to --steps)",
+    )
+    parser.add_argument(
+        "--stop-at-step",
+        type=int,
+        default=None,
+        help="Stop cleanly after reaching this optimizer step (defaults to --total-steps)",
+    )
+    parser.add_argument("--resume-ckpt", type=str, default=None, help="Bit-exact segmented resume checkpoint path")
+    parser.add_argument("--save-resume-ckpt", type=str, default=None, help="Path to write full resume checkpoint")
+    parser.add_argument("--skip-eval", action="store_true", help="Skip eval_depths evaluation on intermediate segments")
     parser.add_argument("--verifier-steps", type=int, default=800, help="Verifier training steps (Stage 3a)")
     parser.add_argument("--batch-size", type=int, default=32, help="Training batch size")
     parser.add_argument("--eval-batch-size", type=int, default=64, help="Evaluation batch size")
@@ -1054,7 +1175,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--n-ood-deep", type=int, default=500)
     parser.add_argument("--data-seed", type=int, default=202608)
     parser.add_argument("--cache-dataset", type=str, default="/tmp/phase8_maze_9x9_cache.npz")
-    parser.add_argument("--save-ckpt-dir", type=str, default=None, help="Optional dir for solver checkpoints")
+    parser.add_argument("--save-ckpt-dir", type=str, default=None, help="Optional dir for final solver checkpoints")
     parser.add_argument("--rollout-ckpts", type=str, default=None, help="Comma-separated solver .pt paths for Stage 3a")
     parser.add_argument("--shard-out", type=str, default=None, help="Optional shard output JSON path")
     parser.add_argument("--merge-shards", type=str, default=None, help="Comma-separated shard paths/globs to merge")
@@ -1089,13 +1210,15 @@ def main(argv: list[str] | None = None) -> None:
         stage = "both"
         arms = TRACK_B_V3_SOLVERS
         seeds = (42,)
-        steps = 2
+        total_steps = 2
+        stop_at_step = 2
         v_steps = 4
         eval_depths = (1, 2, 4, 8)
         split_sizes = {"train": 35, "val_id": 14, "ood_med": 10, "ood_deep": 14}
         cache_path = None
         batch_size = 8
         eval_batch_size = 16
+        skip_eval = False
     else:
         stage = args.stage
         arms = (
@@ -1107,7 +1230,8 @@ def main(argv: list[str] | None = None) -> None:
             if a not in TRACK_B_V3_SOLVERS:
                 raise ValueError(f"Unknown arm {a!r}; choices: {TRACK_B_V3_SOLVERS}")
         seeds = tuple(int(s.strip()) for s in args.seeds.split(",") if s.strip())
-        steps = int(args.steps)
+        total_steps = int(args.steps) if args.total_steps is None else int(args.total_steps)
+        stop_at_step = total_steps if args.stop_at_step is None else int(args.stop_at_step)
         v_steps = int(args.verifier_steps)
         split_sizes = {
             "train": int(args.n_train),
@@ -1118,6 +1242,10 @@ def main(argv: list[str] | None = None) -> None:
         cache_path = args.cache_dataset
         batch_size = int(args.batch_size)
         eval_batch_size = int(args.eval_batch_size)
+        skip_eval = bool(args.skip_eval)
+
+    if (args.resume_ckpt is not None or args.save_resume_ckpt is not None) and (len(arms) * len(seeds) != 1):
+        raise ValueError("--resume-ckpt / --save-resume-ckpt requires a single (arm, seed) invocation")
 
     dataset = DepthStratifiedMaze.build_cached(
         grid_size=cfg.grid_size,
@@ -1134,7 +1262,8 @@ def main(argv: list[str] | None = None) -> None:
         "config": {
             "arms": list(arms),
             "seeds": [int(s) for s in seeds],
-            "steps": steps,
+            "steps": stop_at_step,
+            "total_steps": total_steps,
             "verifier_steps": v_steps,
             "batch_size": batch_size,
             "eval_batch_size": eval_batch_size,
@@ -1163,7 +1292,12 @@ def main(argv: list[str] | None = None) -> None:
                     dataset,
                     cfg=cfg,
                     seed=seed,
-                    steps=steps,
+                    steps=total_steps,
+                    total_steps=total_steps,
+                    stop_at_step=stop_at_step,
+                    resume_ckpt=args.resume_ckpt,
+                    save_resume_ckpt=args.save_resume_ckpt,
+                    skip_eval=skip_eval,
                     batch_size=batch_size,
                     eval_batch_size=eval_batch_size,
                     lr=args.lr,
@@ -1182,7 +1316,8 @@ def main(argv: list[str] | None = None) -> None:
                     rec = out_train  # type: ignore[assignment]
                 per_arm[arm].append(rec)
         payload["per_seed"] = per_arm
-        payload["aggregate"] = aggregate_v3_results(per_arm, eval_depths=eval_depths)
+        if not skip_eval:
+            payload["aggregate"] = aggregate_v3_results(per_arm, eval_depths=eval_depths)
 
     if stage in ("verifier_cal", "both"):
         ckpts = [p.strip() for p in args.rollout_ckpts.split(",") if p.strip()] if args.rollout_ckpts else None
@@ -1202,12 +1337,20 @@ def main(argv: list[str] | None = None) -> None:
             quiet=args.quiet,
         )
 
-    out_target = args.shard_out if args.shard_out is not None else args.out
-    out_p = Path(out_target)
-    out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    if not args.quiet:
-        print(f"Saved Track B Math v3 JSON -> {out_p}", flush=True)
+    # Avoid writing unevaluated intermediate segment JSON to default final --out unless explicitly requested
+    is_intermediate_skip = (
+        skip_eval
+        and args.shard_out is None
+        and args.save_resume_ckpt is not None
+        and args.out == "results/phase8/track_b/b3_probe_3seed.json"
+    )
+    if not is_intermediate_skip:
+        out_target = args.shard_out if args.shard_out is not None else args.out
+        out_p = Path(out_target)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        if not args.quiet:
+            print(f"Saved Track B Math v3 JSON -> {out_p}", flush=True)
 
 
 if __name__ == "__main__":

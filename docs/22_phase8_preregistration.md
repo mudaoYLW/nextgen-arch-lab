@@ -219,3 +219,18 @@ All Stage A1 files (`src/ruleshift/phase8/track_a/{benchmarks,models,__init__}.p
      - **PASS**: `sg_fast_slow` (or `surprise_fast_slow_hybrid`) stays within `<= 5pp` of best $O(1)$ baseline on clean `ID_OFFICIAL` & `OOD_COMP`, beats BOTH `gdn_hybrid` and `ttt_linear_hybrid` on zero-demo Exam 2 BWT by `>= +10pp` (`3/3` seeds), AND simultaneously beats `ttt_linear_hybrid` on Exam 1 `post_flip@2-shot` (lower `stale_rule_err`) and `gdn_hybrid` on Exam 4 `corrupt_at_last_demo` by `>= +5pp` (`3/3` seeds).
      - **KILL**: Fails Exam 4 `corrupt_at_last_demo` vs `gdn_hybrid` (`< +3pp`) OR fails Exam 2 BWT vs both baselines (`< +5pp`) on `3/3` seeds.
 
+### 7.3 Amendment v3.1 — Track B Math v3 Post-`seed=42` Diagnostic Routing (Kill B1, Converge B2 to `3,000` Steps, Advance B3)
+> **Date**: 2026-12-28 | **Trigger**: `seed=42` (`1,000`-step) diagnostic check on frozen Gate #1b code (`/tmp/b3_shards/*_s42.json`, `/tmp/b3_shards/verifier_cal_s42.json`):
+> 1. **B1 (`ascpf_potential_flow`) — CLEAN KILL**: Exhibited exact Lyapunov monotone descent (`E: 464.02 -> 365.03`, `ood_deep cell_bce: 1.251 -> 0.583`, `within_maze_delta_spearman_rho@R32 = +0.968`, zero collapse through `R=64`), yet `val_id` plateaued at `6.6%` (`final_loss = 0.1006`). Directly triggers B1's pre-registered diagnostic falsification (single-layer symmetric $K^\top D K$ coupling lacks routing expressivity). Retired from 3-seed extension.
+> 2. **B2 (`dual_semiring_recall_loop` vs `softmax_recall_loop`, Exact `0` Extra Params) — STRONG SIGNAL, UNDER-CONVERGED**: At `1,000` steps, `dual_semiring_recall_loop` beat `softmax_recall_loop` by `+57.2pp` on `val_id` (`81.4%` final / `82.4%` `min_kl` vs `24.2%`), held `70.4% / 73.0%` through `R=64`, and achieved `10×` higher `ood_med` (`17.6%` final / `19.2%` `min_kl@24` vs `1.8%`), while `final_loss` had just reached `0.0070` (`val_id < 95%`, below the §7.1 convergence gate for judging `ood_deep`).
+> 3. **B3 (`local_rel_energy_verifier`, `11,827` Params, Zero Maze Rules) — STRONG VALIDATION**: On `ood_deep` across 24,000 real solver binary drafts, removing crisp $k$-flips inverted verification (`roll_bin_AUROC = 0.0011`), whereas adding domain-agnostic zero-entropy crisp $k$-flips jumped `ood_deep` `roll_bin_AUROC` to **`0.9973`** (`ablation_mu_zero`, `0.9999` on `dual_semiring`) and **`0.9325`** (`full_crisp_mu005`, `0.9711` binary / `0.9764` soft on `dual_semiring`, `+5.2989` synthetic cycle separation).
+
+**Locked Execution Rules (Zero Edits to `models_v3.py`)**:
+1. Add bit-exact segmented checkpoint resumption (`--total-steps`, `--resume-ckpt` saving `model`, `optimizer`, `scheduler`, `torch/numpy RNG`, `step` — unit-tested bit-identical to an uninterrupted run) strictly to `scripts/phase8/track_b/run_b3_probe.py`.
+2. Train BOTH `dual_semiring_recall_loop` and `softmax_recall_loop` symmetrically for **`total_steps = 3,000`** (`3 × 1,000`-step bit-exact segments, identical cosine LR over `3,000` steps, `B=32, lr=1.5e-3`, zero code changes to models):
+   - First complete `seed=42` (`3,000` steps) to confirm `val_id >= 95%` and inspect `ood_deep` across `R = 1..64`;
+   - Then complete `seeds=123, 777` (`3,000` steps) and merge into `results/phase8/track_b/b3_probe_3seed.json`.
+3. Run 3-seed (`42, 123, 777`) Stage 3a `LocalRelationalEnergyVerifier` calibration against the converged `3,000`-step solver checkpoints (`results/phase8/track_b/b3_verifier_cal_3seed.json`).
+4. If converged `dual_semiring_recall_loop` (`val_id >= 95%`) still exhibits residual `ood_deep` wrong attractors while Stage 3a clears `roll_bin_AUROC >= 0.95`, advance immediately to **Stage 3b (`PD-RelE` closed-loop primal-dual escape + Best-of-$K$)** under the locked §7.1 Kill Gate.
+
+

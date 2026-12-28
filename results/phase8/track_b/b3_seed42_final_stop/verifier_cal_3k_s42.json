@@ -1,0 +1,2783 @@
+{
+  "experiment": "phase8_track_b_math_v3_showdown",
+  "stage": "verifier_cal",
+  "config": {
+    "arms": [
+      "softmax_recall_loop",
+      "dual_semiring_recall_loop",
+      "ascpf_potential_flow"
+    ],
+    "seeds": [
+      42
+    ],
+    "steps": 1200,
+    "total_steps": 1200,
+    "verifier_steps": 800,
+    "batch_size": 32,
+    "eval_batch_size": 64,
+    "lr": 0.0015,
+    "verifier_lr": 0.002,
+    "weight_decay": 0.01,
+    "grad_clip": 1.0,
+    "eval_depths": [
+      1,
+      2,
+      4,
+      8,
+      12,
+      16,
+      24,
+      32,
+      64
+    ],
+    "threads": 4,
+    "data_seed": 202608,
+    "split_sizes": {
+      "train": 4000,
+      "val_id": 500,
+      "ood_med": 500,
+      "ood_deep": 500
+    },
+    "model_config": {
+      "grid_size": 9,
+      "vocab_size": 4,
+      "recall_d_model": 112,
+      "recall_n_heads": 4,
+      "recall_d_ff": 320,
+      "recall_train_min": 6,
+      "recall_train_max": 14,
+      "ascpf_d_model": 64,
+      "ascpf_d_enc": 112,
+      "ascpf_d_ff": 256,
+      "ascpf_m": 0.01,
+      "ascpf_use_nesterov": true,
+      "ascpf_warm_min": 2,
+      "ascpf_warm_max": 8,
+      "ascpf_k_sup": 4,
+      "verifier_d_model": 24,
+      "verifier_n_heads": 2,
+      "verifier_d_ff": 64,
+      "verifier_mu": 0.005,
+      "verifier_margin_m0": 2.0,
+      "verifier_order_m": 1.0,
+      "pd_eta_lambda": 0.5,
+      "pd_gamma_lambda": 0.9,
+      "pd_lambda_max": 10.0
+    }
+  },
+  "dataset_audit": {
+    "grid_size": 9,
+    "seed": 202608,
+    "min_diameter": 22,
+    "cross_split_grid_hash_overlap": 0,
+    "cross_split_wall_hash_overlap": 0,
+    "zero_leakage_verified": true,
+    "splits": {
+      "ood_deep": {
+        "count": 500,
+        "unique_grid_hashes": 500,
+        "unique_wall_hashes": 500,
+        "min_opt_len": 16,
+        "max_opt_len": 22,
+        "wall_density_mean": 0.4363,
+        "manhattan_dist_mean": 7.74,
+        "detour_ratio_mean": 2.9745,
+        "depth_histogram": {
+          "16": 72,
+          "17": 72,
+          "18": 72,
+          "19": 71,
+          "20": 71,
+          "21": 71,
+          "22": 71
+        }
+      },
+      "ood_med": {
+        "count": 500,
+        "unique_grid_hashes": 500,
+        "unique_wall_hashes": 500,
+        "min_opt_len": 11,
+        "max_opt_len": 15,
+        "wall_density_mean": 0.4371,
+        "manhattan_dist_mean": 7.836,
+        "detour_ratio_mean": 1.9206,
+        "depth_histogram": {
+          "11": 100,
+          "12": 100,
+          "13": 100,
+          "14": 100,
+          "15": 100
+        }
+      },
+      "train": {
+        "count": 4000,
+        "unique_grid_hashes": 4000,
+        "unique_wall_hashes": 4000,
+        "min_opt_len": 4,
+        "max_opt_len": 10,
+        "wall_density_mean": 0.4333,
+        "manhattan_dist_mean": 5.632,
+        "detour_ratio_mean": 1.3476,
+        "depth_histogram": {
+          "4": 572,
+          "5": 572,
+          "6": 572,
+          "7": 571,
+          "8": 571,
+          "9": 571,
+          "10": 571
+        }
+      },
+      "val_id": {
+        "count": 500,
+        "unique_grid_hashes": 500,
+        "unique_wall_hashes": 500,
+        "min_opt_len": 4,
+        "max_opt_len": 10,
+        "wall_density_mean": 0.4353,
+        "manhattan_dist_mean": 5.5,
+        "detour_ratio_mean": 1.393,
+        "depth_histogram": {
+          "4": 72,
+          "5": 72,
+          "6": 72,
+          "7": 71,
+          "8": 71,
+          "9": 71,
+          "10": 71
+        }
+      }
+    }
+  },
+  "parity_audit": {
+    "softmax_recall_loop": {
+      "params": {
+        "total": 221629,
+        "non_emb": 221181,
+        "embeddings": 448
+      },
+      "total_param_ratio_vs_softmax": 1.0,
+      "non_emb_param_ratio_vs_softmax": 1.0,
+      "flops_by_depth": {
+        "1": 36052128,
+        "2": 72086112,
+        "4": 144154080,
+        "8": 288290016,
+        "12": 432425952,
+        "16": 576561888,
+        "24": 864833760,
+        "32": 1153105632,
+        "64": 2306193120
+      },
+      "receptive_radius_by_depth": {
+        "1": 1,
+        "2": 2,
+        "4": 4,
+        "8": 8,
+        "12": 12,
+        "16": 16,
+        "24": 24,
+        "32": 32,
+        "64": 64
+      }
+    },
+    "dual_semiring_recall_loop": {
+      "params": {
+        "total": 221629,
+        "non_emb": 221181,
+        "embeddings": 448
+      },
+      "total_param_ratio_vs_softmax": 1.0,
+      "non_emb_param_ratio_vs_softmax": 1.0,
+      "flops_by_depth": {
+        "1": 36052128,
+        "2": 72086112,
+        "4": 144154080,
+        "8": 288290016,
+        "12": 432425952,
+        "16": 576561888,
+        "24": 864833760,
+        "32": 1153105632,
+        "64": 2306193120
+      },
+      "receptive_radius_by_depth": {
+        "1": 1,
+        "2": 2,
+        "4": 4,
+        "8": 8,
+        "12": 12,
+        "16": 16,
+        "24": 24,
+        "32": 32,
+        "64": 64
+      }
+    },
+    "ascpf_potential_flow": {
+      "params": {
+        "total": 220721,
+        "non_emb": 220465,
+        "embeddings": 256
+      },
+      "total_param_ratio_vs_softmax": 0.9959,
+      "non_emb_param_ratio_vs_softmax": 0.9968,
+      "flops_by_depth": {
+        "1": 83327616,
+        "2": 131103360,
+        "4": 226654848,
+        "8": 417757824,
+        "12": 608860800,
+        "16": 799963776,
+        "24": 1182169728,
+        "32": 1564375680,
+        "64": 3093199488
+      },
+      "receptive_radius_by_depth": {
+        "1": 3,
+        "2": 5,
+        "4": 9,
+        "8": 17,
+        "12": 25,
+        "16": 33,
+        "24": 49,
+        "32": 65,
+        "64": 129
+      }
+    },
+    "local_rel_energy_verifier": {
+      "params": {
+        "total": 11827
+      }
+    }
+  },
+  "verifier_cal": {
+    "stage": "verifier_cal",
+    "rollout_sources": [
+      "dual_semiring_recall_loop_s42",
+      "softmax_recall_loop_s42"
+    ],
+    "per_seed": {
+      "full_crisp_mu005": [
+        {
+          "variant": "full_crisp_mu005",
+          "seed": 42,
+          "use_crisp_flips": true,
+          "mu": 0.005,
+          "params": 11827,
+          "train_seconds": 53.947,
+          "final_train_stats": {
+            "anchor_loss": 0.0031829350627958775,
+            "margin_loss": 0.016623957082629204,
+            "order_loss": 0.0,
+            "pos_energy_mean": 1.1184993982315063
+          },
+          "eval": {
+            "val_id": {
+              "synthetic_crisp_auroc": 0.9956053333333333,
+              "synthetic_within_maze_hamming_spearman_rho": 0.8795939526419614,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 1.1457935571670532,
+              "synthetic_neg_energy_mean": 21.671518325805664,
+              "parsimony_expected_8cell": 0.04,
+              "synthetic_disjoint_cycle_delta": 0.01132965087890625,
+              "natural_disjoint_cycle_count": 124,
+              "natural_disjoint_cycle_delta_mean": 1.045093389528413,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 0.9093144025442981,
+              "rollout_within_maze_hamming_spearman_rho": 0.878695984157733,
+              "rollout_within_maze_hamming_nonconst_frac": 1.0,
+              "rollout_soft_auroc": 0.9157442071785552,
+              "rollout_soft_within_maze_bce_spearman_rho": 0.7668202003542581,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 2130,
+                  "rollout_binary_auroc": 0.9619877934272301,
+                  "rollout_within_maze_hamming_spearman_rho": 0.9708809657343652,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.9587708920187793,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.8519838251162095,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 2272,
+                  "rollout_binary_auroc": 0.8599330985915493,
+                  "rollout_within_maze_hamming_spearman_rho": 0.7865110025811007,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.875406690140845,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.6816565755923066,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            },
+            "ood_med": {
+              "synthetic_crisp_auroc": 0.99385,
+              "synthetic_within_maze_hamming_spearman_rho": 0.84117212609996,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 1.6041942834854126,
+              "synthetic_neg_energy_mean": 25.19280242919922,
+              "parsimony_expected_8cell": 0.04,
+              "synthetic_disjoint_cycle_delta": 0.01132965087890625,
+              "natural_disjoint_cycle_count": 75,
+              "natural_disjoint_cycle_delta_mean": 0.7929172134399414,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 0.5624652429410921,
+              "rollout_within_maze_hamming_spearman_rho": -0.09813340227198575,
+              "rollout_within_maze_hamming_nonconst_frac": 0.99,
+              "rollout_soft_auroc": 0.5506528593951555,
+              "rollout_soft_within_maze_bce_spearman_rho": -0.11962137792538788,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 7066,
+                  "rollout_binary_auroc": 0.5689020662326635,
+                  "rollout_within_maze_hamming_spearman_rho": -0.025477318840846707,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.5602270025474101,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.18011922643901107,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 6888,
+                  "rollout_binary_auroc": 0.5558620789779326,
+                  "rollout_within_maze_hamming_spearman_rho": -0.17227226291600517,
+                  "rollout_within_maze_hamming_nonconst_frac": 0.98,
+                  "rollout_soft_auroc": 0.5408313008130081,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.05912352941176471,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            },
+            "ood_deep": {
+              "synthetic_crisp_auroc": 0.9906046666666667,
+              "synthetic_within_maze_hamming_spearman_rho": 0.8210720866445599,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 1.8706697225570679,
+              "synthetic_neg_energy_mean": 28.168682098388672,
+              "parsimony_expected_8cell": 0.04,
+              "synthetic_disjoint_cycle_delta": 0.01132965087890625,
+              "natural_disjoint_cycle_count": 50,
+              "natural_disjoint_cycle_delta_mean": 0.4879001224040985,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 0.332342375,
+              "rollout_within_maze_hamming_spearman_rho": -0.4274240408521463,
+              "rollout_within_maze_hamming_nonconst_frac": 0.972,
+              "rollout_soft_auroc": 0.327214125,
+              "rollout_soft_within_maze_bce_spearman_rho": -0.5480588235294118,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 8000,
+                  "rollout_binary_auroc": 0.43619175,
+                  "rollout_within_maze_hamming_spearman_rho": -0.47622905238984536,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.42468225,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.6655294117647058,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 8000,
+                  "rollout_binary_auroc": 0.228493,
+                  "rollout_within_maze_hamming_spearman_rho": -0.37572381676560074,
+                  "rollout_within_maze_hamming_nonconst_frac": 0.944,
+                  "rollout_soft_auroc": 0.229746,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.4305882352941176,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            }
+          }
+        }
+      ],
+      "ablation_no_crisp_flips": [
+        {
+          "variant": "ablation_no_crisp_flips",
+          "seed": 42,
+          "use_crisp_flips": false,
+          "mu": 0.005,
+          "params": 11827,
+          "train_seconds": 36.798,
+          "final_train_stats": {
+            "anchor_loss": 7.102725074759064e-10,
+            "margin_loss": 0.0,
+            "order_loss": 0.0,
+            "pos_energy_mean": 0.040596187114715576
+          },
+          "eval": {
+            "val_id": {
+              "synthetic_crisp_auroc": 0.8711753333333333,
+              "synthetic_within_maze_hamming_spearman_rho": 0.871445368369052,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 0.042095109820365906,
+              "synthetic_neg_energy_mean": 10.336495399475098,
+              "parsimony_expected_8cell": 0.04,
+              "synthetic_disjoint_cycle_delta": 0.04002350568771362,
+              "natural_disjoint_cycle_count": 124,
+              "natural_disjoint_cycle_delta_mean": 0.04919905014215938,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 0.296579963652885,
+              "rollout_within_maze_hamming_spearman_rho": -0.40041665978823143,
+              "rollout_within_maze_hamming_nonconst_frac": 1.0,
+              "rollout_soft_auroc": 0.8019868241708314,
+              "rollout_soft_within_maze_bce_spearman_rho": 0.5010509057648688,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 2130,
+                  "rollout_binary_auroc": 0.3964483568075117,
+                  "rollout_within_maze_hamming_spearman_rho": -0.17929608095554664,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.8317615023474179,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.6358207857437606,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 2272,
+                  "rollout_binary_auroc": 0.20295334507042254,
+                  "rollout_within_maze_hamming_spearman_rho": -0.6215372386209163,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.7740730633802817,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.36628102578597704,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            },
+            "ood_med": {
+              "synthetic_crisp_auroc": 0.86357,
+              "synthetic_within_maze_hamming_spearman_rho": 0.8885187667252273,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 0.07215908169746399,
+              "synthetic_neg_energy_mean": 10.159303665161133,
+              "parsimony_expected_8cell": 0.04,
+              "synthetic_disjoint_cycle_delta": 0.04002350568771362,
+              "natural_disjoint_cycle_count": 75,
+              "natural_disjoint_cycle_delta_mean": 0.04453896448016167,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 0.001509674645263007,
+              "rollout_within_maze_hamming_spearman_rho": -0.5507154929782562,
+              "rollout_within_maze_hamming_nonconst_frac": 0.99,
+              "rollout_soft_auroc": 0.8403611867564856,
+              "rollout_soft_within_maze_bce_spearman_rho": -0.20641719240505654,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 7066,
+                  "rollout_binary_auroc": 0.001136994056043023,
+                  "rollout_within_maze_hamming_spearman_rho": -0.46957889677712317,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.7681856778941409,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.29044026716305427,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 6888,
+                  "rollout_binary_auroc": 0.00189198606271777,
+                  "rollout_within_maze_hamming_spearman_rho": -0.6335079380814532,
+                  "rollout_within_maze_hamming_nonconst_frac": 0.98,
+                  "rollout_soft_auroc": 0.9144018583042973,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.1223941176470588,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            },
+            "ood_deep": {
+              "synthetic_crisp_auroc": 0.8061223333333334,
+              "synthetic_within_maze_hamming_spearman_rho": 0.8381380220544413,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 0.10210377722978592,
+              "synthetic_neg_energy_mean": 10.396920204162598,
+              "parsimony_expected_8cell": 0.04,
+              "synthetic_disjoint_cycle_delta": 0.04002350568771362,
+              "natural_disjoint_cycle_count": 50,
+              "natural_disjoint_cycle_delta_mean": 0.04480685815215111,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 6.25e-05,
+              "rollout_within_maze_hamming_spearman_rho": -0.4244788143422104,
+              "rollout_within_maze_hamming_nonconst_frac": 0.972,
+              "rollout_soft_auroc": 0.837528,
+              "rollout_soft_within_maze_bce_spearman_rho": -0.3836441176470588,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 8000,
+                  "rollout_binary_auroc": 0.000125,
+                  "rollout_within_maze_hamming_spearman_rho": -0.4854536624096146,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.740145,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.4073705882352941,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 8000,
+                  "rollout_binary_auroc": 0.0,
+                  "rollout_within_maze_hamming_spearman_rho": -0.35988681427080765,
+                  "rollout_within_maze_hamming_nonconst_frac": 0.944,
+                  "rollout_soft_auroc": 0.934911,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.35991764705882356,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            }
+          }
+        }
+      ],
+      "ablation_mu_zero": [
+        {
+          "variant": "ablation_mu_zero",
+          "seed": 42,
+          "use_crisp_flips": true,
+          "mu": 0.0,
+          "params": 11827,
+          "train_seconds": 52.898,
+          "final_train_stats": {
+            "anchor_loss": 0.0024364981800317764,
+            "margin_loss": 0.009728864766657352,
+            "order_loss": 0.0006662173545919359,
+            "pos_energy_mean": 1.0126056671142578
+          },
+          "eval": {
+            "val_id": {
+              "synthetic_crisp_auroc": 0.997746,
+              "synthetic_within_maze_hamming_spearman_rho": 0.9342501130956046,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 0.9740106463432312,
+              "synthetic_neg_energy_mean": 14.411673545837402,
+              "parsimony_expected_8cell": 0.0,
+              "synthetic_disjoint_cycle_delta": 0.459136962890625,
+              "natural_disjoint_cycle_count": 124,
+              "natural_disjoint_cycle_delta_mean": 0.8823278094491651,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 0.9769545661063153,
+              "rollout_within_maze_hamming_spearman_rho": 0.9610682002554259,
+              "rollout_within_maze_hamming_nonconst_frac": 1.0,
+              "rollout_soft_auroc": 0.868044525215811,
+              "rollout_soft_within_maze_bce_spearman_rho": 0.24451919594513272,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 2130,
+                  "rollout_binary_auroc": 0.9819389671361503,
+                  "rollout_within_maze_hamming_spearman_rho": 0.9765761784689114,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.9464760563380281,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.28329926769021674,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 2272,
+                  "rollout_binary_auroc": 0.9722816901408451,
+                  "rollout_within_maze_hamming_spearman_rho": 0.9455602220419406,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.7945149647887324,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.20573912420004864,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            },
+            "ood_med": {
+              "synthetic_crisp_auroc": 0.9951866666666667,
+              "synthetic_within_maze_hamming_spearman_rho": 0.9290135953205308,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 1.3970962762832642,
+              "synthetic_neg_energy_mean": 15.980237007141113,
+              "parsimony_expected_8cell": 0.0,
+              "synthetic_disjoint_cycle_delta": 0.459136962890625,
+              "natural_disjoint_cycle_count": 75,
+              "natural_disjoint_cycle_delta_mean": 0.6879118204116821,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 0.9762320481582342,
+              "rollout_within_maze_hamming_spearman_rho": 0.16297468070337587,
+              "rollout_within_maze_hamming_nonconst_frac": 0.99,
+              "rollout_soft_auroc": 0.7569812956858248,
+              "rollout_soft_within_maze_bce_spearman_rho": 0.09465128818567316,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 7066,
+                  "rollout_binary_auroc": 0.9771225587319559,
+                  "rollout_within_maze_hamming_spearman_rho": 0.18545406092814212,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.8801497311067081,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.12453787048899337,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 6888,
+                  "rollout_binary_auroc": 0.9753185249709639,
+                  "rollout_within_maze_hamming_spearman_rho": 0.14003653761687967,
+                  "rollout_within_maze_hamming_nonconst_frac": 0.98,
+                  "rollout_soft_auroc": 0.6306299361207898,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.06476470588235295,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            },
+            "ood_deep": {
+              "synthetic_crisp_auroc": 0.9927006666666667,
+              "synthetic_within_maze_hamming_spearman_rho": 0.9166701809994268,
+              "synthetic_within_maze_hamming_nonconst_frac": 1.0,
+              "pos_energy_mean": 1.7369046211242676,
+              "synthetic_neg_energy_mean": 17.27703094482422,
+              "parsimony_expected_8cell": 0.0,
+              "synthetic_disjoint_cycle_delta": 0.459136962890625,
+              "natural_disjoint_cycle_count": 50,
+              "natural_disjoint_cycle_delta_mean": 0.49940765619277955,
+              "rollout_evaluated_mazes_per_solver": 500,
+              "rollout_binary_auroc": 0.907992375,
+              "rollout_within_maze_hamming_spearman_rho": -0.18117654481700476,
+              "rollout_within_maze_hamming_nonconst_frac": 0.972,
+              "rollout_soft_auroc": 0.5652700625,
+              "rollout_soft_within_maze_bce_spearman_rho": -0.022461764705882358,
+              "rollout_soft_within_maze_bce_nonconst_frac": 1.0,
+              "rollout_by_solver": {
+                "dual_semiring_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 8000,
+                  "rollout_binary_auroc": 0.91986975,
+                  "rollout_within_maze_hamming_spearman_rho": -0.1442941812245989,
+                  "rollout_within_maze_hamming_nonconst_frac": 1.0,
+                  "rollout_soft_auroc": 0.74559975,
+                  "rollout_soft_within_maze_bce_spearman_rho": -0.18923529411764708,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                },
+                "softmax_recall_loop_s42": {
+                  "evaluated_mazes": 500,
+                  "wrong_draft_count": 8000,
+                  "rollout_binary_auroc": 0.896115,
+                  "rollout_within_maze_hamming_spearman_rho": -0.220246845232689,
+                  "rollout_within_maze_hamming_nonconst_frac": 0.944,
+                  "rollout_soft_auroc": 0.384940375,
+                  "rollout_soft_within_maze_bce_spearman_rho": 0.14431176470588233,
+                  "rollout_soft_within_maze_bce_nonconst_frac": 1.0
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "aggregate": {
+      "full_crisp_mu005": {
+        "num_seeds": 1,
+        "params": 11827,
+        "splits": {
+          "val_id": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.9956053333333333,
+              "std": 0.0,
+              "values": [
+                0.9956053333333333
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.8795939526419614,
+              "std": 0.0,
+              "values": [
+                0.8795939526419614
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 1.1457935571670532,
+              "std": 0.0,
+              "values": [
+                1.1457935571670532
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 21.671518325805664,
+              "std": 0.0,
+              "values": [
+                21.671518325805664
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.04,
+              "std": 0.0,
+              "values": [
+                0.04
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.01132965087890625,
+              "std": 0.0,
+              "values": [
+                0.01132965087890625
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 124.0,
+              "std": 0.0,
+              "values": [
+                124.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 1.045093389528413,
+              "std": 0.0,
+              "values": [
+                1.045093389528413
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 0.9093144025442981,
+              "std": 0.0,
+              "values": [
+                0.9093144025442981
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": 0.878695984157733,
+              "std": 0.0,
+              "values": [
+                0.878695984157733
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.9157442071785552,
+              "std": 0.0,
+              "values": [
+                0.9157442071785552
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": 0.7668202003542581,
+              "std": 0.0,
+              "values": [
+                0.7668202003542581
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 2130.0,
+                  "std": 0.0,
+                  "values": [
+                    2130.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.9619877934272301,
+                  "std": 0.0,
+                  "values": [
+                    0.9619877934272301
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": 0.9708809657343652,
+                  "std": 0.0,
+                  "values": [
+                    0.9708809657343652
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.9587708920187793,
+                  "std": 0.0,
+                  "values": [
+                    0.9587708920187793
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.8519838251162095,
+                  "std": 0.0,
+                  "values": [
+                    0.8519838251162095
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 2272.0,
+                  "std": 0.0,
+                  "values": [
+                    2272.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.8599330985915493,
+                  "std": 0.0,
+                  "values": [
+                    0.8599330985915493
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": 0.7865110025811007,
+                  "std": 0.0,
+                  "values": [
+                    0.7865110025811007
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.875406690140845,
+                  "std": 0.0,
+                  "values": [
+                    0.875406690140845
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.6816565755923066,
+                  "std": 0.0,
+                  "values": [
+                    0.6816565755923066
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          },
+          "ood_med": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.99385,
+              "std": 0.0,
+              "values": [
+                0.99385
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.84117212609996,
+              "std": 0.0,
+              "values": [
+                0.84117212609996
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 1.6041942834854126,
+              "std": 0.0,
+              "values": [
+                1.6041942834854126
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 25.19280242919922,
+              "std": 0.0,
+              "values": [
+                25.19280242919922
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.04,
+              "std": 0.0,
+              "values": [
+                0.04
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.01132965087890625,
+              "std": 0.0,
+              "values": [
+                0.01132965087890625
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 75.0,
+              "std": 0.0,
+              "values": [
+                75.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 0.7929172134399414,
+              "std": 0.0,
+              "values": [
+                0.7929172134399414
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 0.5624652429410921,
+              "std": 0.0,
+              "values": [
+                0.5624652429410921
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": -0.09813340227198575,
+              "std": 0.0,
+              "values": [
+                -0.09813340227198575
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 0.99,
+              "std": 0.0,
+              "values": [
+                0.99
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.5506528593951555,
+              "std": 0.0,
+              "values": [
+                0.5506528593951555
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": -0.11962137792538788,
+              "std": 0.0,
+              "values": [
+                -0.11962137792538788
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 7066.0,
+                  "std": 0.0,
+                  "values": [
+                    7066.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.5689020662326635,
+                  "std": 0.0,
+                  "values": [
+                    0.5689020662326635
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.025477318840846707,
+                  "std": 0.0,
+                  "values": [
+                    -0.025477318840846707
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.5602270025474101,
+                  "std": 0.0,
+                  "values": [
+                    0.5602270025474101
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.18011922643901107,
+                  "std": 0.0,
+                  "values": [
+                    -0.18011922643901107
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 6888.0,
+                  "std": 0.0,
+                  "values": [
+                    6888.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.5558620789779326,
+                  "std": 0.0,
+                  "values": [
+                    0.5558620789779326
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.17227226291600517,
+                  "std": 0.0,
+                  "values": [
+                    -0.17227226291600517
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 0.98,
+                  "std": 0.0,
+                  "values": [
+                    0.98
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.5408313008130081,
+                  "std": 0.0,
+                  "values": [
+                    0.5408313008130081
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.05912352941176471,
+                  "std": 0.0,
+                  "values": [
+                    -0.05912352941176471
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          },
+          "ood_deep": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.9906046666666667,
+              "std": 0.0,
+              "values": [
+                0.9906046666666667
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.8210720866445599,
+              "std": 0.0,
+              "values": [
+                0.8210720866445599
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 1.8706697225570679,
+              "std": 0.0,
+              "values": [
+                1.8706697225570679
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 28.168682098388672,
+              "std": 0.0,
+              "values": [
+                28.168682098388672
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.04,
+              "std": 0.0,
+              "values": [
+                0.04
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.01132965087890625,
+              "std": 0.0,
+              "values": [
+                0.01132965087890625
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 50.0,
+              "std": 0.0,
+              "values": [
+                50.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 0.4879001224040985,
+              "std": 0.0,
+              "values": [
+                0.4879001224040985
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 0.332342375,
+              "std": 0.0,
+              "values": [
+                0.332342375
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": -0.4274240408521463,
+              "std": 0.0,
+              "values": [
+                -0.4274240408521463
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 0.972,
+              "std": 0.0,
+              "values": [
+                0.972
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.327214125,
+              "std": 0.0,
+              "values": [
+                0.327214125
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": -0.5480588235294118,
+              "std": 0.0,
+              "values": [
+                -0.5480588235294118
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 8000.0,
+                  "std": 0.0,
+                  "values": [
+                    8000.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.43619175,
+                  "std": 0.0,
+                  "values": [
+                    0.43619175
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.47622905238984536,
+                  "std": 0.0,
+                  "values": [
+                    -0.47622905238984536
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.42468225,
+                  "std": 0.0,
+                  "values": [
+                    0.42468225
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.6655294117647058,
+                  "std": 0.0,
+                  "values": [
+                    -0.6655294117647058
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 8000.0,
+                  "std": 0.0,
+                  "values": [
+                    8000.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.228493,
+                  "std": 0.0,
+                  "values": [
+                    0.228493
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.37572381676560074,
+                  "std": 0.0,
+                  "values": [
+                    -0.37572381676560074
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 0.944,
+                  "std": 0.0,
+                  "values": [
+                    0.944
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.229746,
+                  "std": 0.0,
+                  "values": [
+                    0.229746
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.4305882352941176,
+                  "std": 0.0,
+                  "values": [
+                    -0.4305882352941176
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "ablation_no_crisp_flips": {
+        "num_seeds": 1,
+        "params": 11827,
+        "splits": {
+          "val_id": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.8711753333333333,
+              "std": 0.0,
+              "values": [
+                0.8711753333333333
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.871445368369052,
+              "std": 0.0,
+              "values": [
+                0.871445368369052
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 0.042095109820365906,
+              "std": 0.0,
+              "values": [
+                0.042095109820365906
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 10.336495399475098,
+              "std": 0.0,
+              "values": [
+                10.336495399475098
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.04,
+              "std": 0.0,
+              "values": [
+                0.04
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.04002350568771362,
+              "std": 0.0,
+              "values": [
+                0.04002350568771362
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 124.0,
+              "std": 0.0,
+              "values": [
+                124.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 0.04919905014215938,
+              "std": 0.0,
+              "values": [
+                0.04919905014215938
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 0.296579963652885,
+              "std": 0.0,
+              "values": [
+                0.296579963652885
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": -0.40041665978823143,
+              "std": 0.0,
+              "values": [
+                -0.40041665978823143
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.8019868241708314,
+              "std": 0.0,
+              "values": [
+                0.8019868241708314
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": 0.5010509057648688,
+              "std": 0.0,
+              "values": [
+                0.5010509057648688
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 2130.0,
+                  "std": 0.0,
+                  "values": [
+                    2130.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.3964483568075117,
+                  "std": 0.0,
+                  "values": [
+                    0.3964483568075117
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.17929608095554664,
+                  "std": 0.0,
+                  "values": [
+                    -0.17929608095554664
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.8317615023474179,
+                  "std": 0.0,
+                  "values": [
+                    0.8317615023474179
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.6358207857437606,
+                  "std": 0.0,
+                  "values": [
+                    0.6358207857437606
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 2272.0,
+                  "std": 0.0,
+                  "values": [
+                    2272.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.20295334507042254,
+                  "std": 0.0,
+                  "values": [
+                    0.20295334507042254
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.6215372386209163,
+                  "std": 0.0,
+                  "values": [
+                    -0.6215372386209163
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.7740730633802817,
+                  "std": 0.0,
+                  "values": [
+                    0.7740730633802817
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.36628102578597704,
+                  "std": 0.0,
+                  "values": [
+                    0.36628102578597704
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          },
+          "ood_med": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.86357,
+              "std": 0.0,
+              "values": [
+                0.86357
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.8885187667252273,
+              "std": 0.0,
+              "values": [
+                0.8885187667252273
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 0.07215908169746399,
+              "std": 0.0,
+              "values": [
+                0.07215908169746399
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 10.159303665161133,
+              "std": 0.0,
+              "values": [
+                10.159303665161133
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.04,
+              "std": 0.0,
+              "values": [
+                0.04
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.04002350568771362,
+              "std": 0.0,
+              "values": [
+                0.04002350568771362
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 75.0,
+              "std": 0.0,
+              "values": [
+                75.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 0.04453896448016167,
+              "std": 0.0,
+              "values": [
+                0.04453896448016167
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 0.001509674645263007,
+              "std": 0.0,
+              "values": [
+                0.001509674645263007
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": -0.5507154929782562,
+              "std": 0.0,
+              "values": [
+                -0.5507154929782562
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 0.99,
+              "std": 0.0,
+              "values": [
+                0.99
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.8403611867564856,
+              "std": 0.0,
+              "values": [
+                0.8403611867564856
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": -0.20641719240505654,
+              "std": 0.0,
+              "values": [
+                -0.20641719240505654
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 7066.0,
+                  "std": 0.0,
+                  "values": [
+                    7066.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.001136994056043023,
+                  "std": 0.0,
+                  "values": [
+                    0.001136994056043023
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.46957889677712317,
+                  "std": 0.0,
+                  "values": [
+                    -0.46957889677712317
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.7681856778941409,
+                  "std": 0.0,
+                  "values": [
+                    0.7681856778941409
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.29044026716305427,
+                  "std": 0.0,
+                  "values": [
+                    -0.29044026716305427
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 6888.0,
+                  "std": 0.0,
+                  "values": [
+                    6888.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.00189198606271777,
+                  "std": 0.0,
+                  "values": [
+                    0.00189198606271777
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.6335079380814532,
+                  "std": 0.0,
+                  "values": [
+                    -0.6335079380814532
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 0.98,
+                  "std": 0.0,
+                  "values": [
+                    0.98
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.9144018583042973,
+                  "std": 0.0,
+                  "values": [
+                    0.9144018583042973
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.1223941176470588,
+                  "std": 0.0,
+                  "values": [
+                    -0.1223941176470588
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          },
+          "ood_deep": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.8061223333333334,
+              "std": 0.0,
+              "values": [
+                0.8061223333333334
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.8381380220544413,
+              "std": 0.0,
+              "values": [
+                0.8381380220544413
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 0.10210377722978592,
+              "std": 0.0,
+              "values": [
+                0.10210377722978592
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 10.396920204162598,
+              "std": 0.0,
+              "values": [
+                10.396920204162598
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.04,
+              "std": 0.0,
+              "values": [
+                0.04
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.04002350568771362,
+              "std": 0.0,
+              "values": [
+                0.04002350568771362
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 50.0,
+              "std": 0.0,
+              "values": [
+                50.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 0.04480685815215111,
+              "std": 0.0,
+              "values": [
+                0.04480685815215111
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 6.25e-05,
+              "std": 0.0,
+              "values": [
+                6.25e-05
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": -0.4244788143422104,
+              "std": 0.0,
+              "values": [
+                -0.4244788143422104
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 0.972,
+              "std": 0.0,
+              "values": [
+                0.972
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.837528,
+              "std": 0.0,
+              "values": [
+                0.837528
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": -0.3836441176470588,
+              "std": 0.0,
+              "values": [
+                -0.3836441176470588
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 8000.0,
+                  "std": 0.0,
+                  "values": [
+                    8000.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.000125,
+                  "std": 0.0,
+                  "values": [
+                    0.000125
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.4854536624096146,
+                  "std": 0.0,
+                  "values": [
+                    -0.4854536624096146
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.740145,
+                  "std": 0.0,
+                  "values": [
+                    0.740145
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.4073705882352941,
+                  "std": 0.0,
+                  "values": [
+                    -0.4073705882352941
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 8000.0,
+                  "std": 0.0,
+                  "values": [
+                    8000.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.0,
+                  "std": 0.0,
+                  "values": [
+                    0.0
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.35988681427080765,
+                  "std": 0.0,
+                  "values": [
+                    -0.35988681427080765
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 0.944,
+                  "std": 0.0,
+                  "values": [
+                    0.944
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.934911,
+                  "std": 0.0,
+                  "values": [
+                    0.934911
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.35991764705882356,
+                  "std": 0.0,
+                  "values": [
+                    -0.35991764705882356
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "ablation_mu_zero": {
+        "num_seeds": 1,
+        "params": 11827,
+        "splits": {
+          "val_id": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.997746,
+              "std": 0.0,
+              "values": [
+                0.997746
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.9342501130956046,
+              "std": 0.0,
+              "values": [
+                0.9342501130956046
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 0.9740106463432312,
+              "std": 0.0,
+              "values": [
+                0.9740106463432312
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 14.411673545837402,
+              "std": 0.0,
+              "values": [
+                14.411673545837402
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.0,
+              "std": 0.0,
+              "values": [
+                0.0
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.459136962890625,
+              "std": 0.0,
+              "values": [
+                0.459136962890625
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 124.0,
+              "std": 0.0,
+              "values": [
+                124.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 0.8823278094491651,
+              "std": 0.0,
+              "values": [
+                0.8823278094491651
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 0.9769545661063153,
+              "std": 0.0,
+              "values": [
+                0.9769545661063153
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": 0.9610682002554259,
+              "std": 0.0,
+              "values": [
+                0.9610682002554259
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.868044525215811,
+              "std": 0.0,
+              "values": [
+                0.868044525215811
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": 0.24451919594513272,
+              "std": 0.0,
+              "values": [
+                0.24451919594513272
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 2130.0,
+                  "std": 0.0,
+                  "values": [
+                    2130.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.9819389671361503,
+                  "std": 0.0,
+                  "values": [
+                    0.9819389671361503
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": 0.9765761784689114,
+                  "std": 0.0,
+                  "values": [
+                    0.9765761784689114
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.9464760563380281,
+                  "std": 0.0,
+                  "values": [
+                    0.9464760563380281
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.28329926769021674,
+                  "std": 0.0,
+                  "values": [
+                    0.28329926769021674
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 2272.0,
+                  "std": 0.0,
+                  "values": [
+                    2272.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.9722816901408451,
+                  "std": 0.0,
+                  "values": [
+                    0.9722816901408451
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": 0.9455602220419406,
+                  "std": 0.0,
+                  "values": [
+                    0.9455602220419406
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.7945149647887324,
+                  "std": 0.0,
+                  "values": [
+                    0.7945149647887324
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.20573912420004864,
+                  "std": 0.0,
+                  "values": [
+                    0.20573912420004864
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          },
+          "ood_med": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.9951866666666667,
+              "std": 0.0,
+              "values": [
+                0.9951866666666667
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.9290135953205308,
+              "std": 0.0,
+              "values": [
+                0.9290135953205308
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 1.3970962762832642,
+              "std": 0.0,
+              "values": [
+                1.3970962762832642
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 15.980237007141113,
+              "std": 0.0,
+              "values": [
+                15.980237007141113
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.0,
+              "std": 0.0,
+              "values": [
+                0.0
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.459136962890625,
+              "std": 0.0,
+              "values": [
+                0.459136962890625
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 75.0,
+              "std": 0.0,
+              "values": [
+                75.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 0.6879118204116821,
+              "std": 0.0,
+              "values": [
+                0.6879118204116821
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 0.9762320481582342,
+              "std": 0.0,
+              "values": [
+                0.9762320481582342
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": 0.16297468070337587,
+              "std": 0.0,
+              "values": [
+                0.16297468070337587
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 0.99,
+              "std": 0.0,
+              "values": [
+                0.99
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.7569812956858248,
+              "std": 0.0,
+              "values": [
+                0.7569812956858248
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": 0.09465128818567316,
+              "std": 0.0,
+              "values": [
+                0.09465128818567316
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 7066.0,
+                  "std": 0.0,
+                  "values": [
+                    7066.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.9771225587319559,
+                  "std": 0.0,
+                  "values": [
+                    0.9771225587319559
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": 0.18545406092814212,
+                  "std": 0.0,
+                  "values": [
+                    0.18545406092814212
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.8801497311067081,
+                  "std": 0.0,
+                  "values": [
+                    0.8801497311067081
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.12453787048899337,
+                  "std": 0.0,
+                  "values": [
+                    0.12453787048899337
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 6888.0,
+                  "std": 0.0,
+                  "values": [
+                    6888.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.9753185249709639,
+                  "std": 0.0,
+                  "values": [
+                    0.9753185249709639
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": 0.14003653761687967,
+                  "std": 0.0,
+                  "values": [
+                    0.14003653761687967
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 0.98,
+                  "std": 0.0,
+                  "values": [
+                    0.98
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.6306299361207898,
+                  "std": 0.0,
+                  "values": [
+                    0.6306299361207898
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.06476470588235295,
+                  "std": 0.0,
+                  "values": [
+                    0.06476470588235295
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          },
+          "ood_deep": {
+            "synthetic_crisp_auroc": {
+              "mean": 0.9927006666666667,
+              "std": 0.0,
+              "values": [
+                0.9927006666666667
+              ]
+            },
+            "synthetic_within_maze_hamming_spearman_rho": {
+              "mean": 0.9166701809994268,
+              "std": 0.0,
+              "values": [
+                0.9166701809994268
+              ]
+            },
+            "synthetic_within_maze_hamming_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "pos_energy_mean": {
+              "mean": 1.7369046211242676,
+              "std": 0.0,
+              "values": [
+                1.7369046211242676
+              ]
+            },
+            "synthetic_neg_energy_mean": {
+              "mean": 17.27703094482422,
+              "std": 0.0,
+              "values": [
+                17.27703094482422
+              ]
+            },
+            "parsimony_expected_8cell": {
+              "mean": 0.0,
+              "std": 0.0,
+              "values": [
+                0.0
+              ]
+            },
+            "synthetic_disjoint_cycle_delta": {
+              "mean": 0.459136962890625,
+              "std": 0.0,
+              "values": [
+                0.459136962890625
+              ]
+            },
+            "natural_disjoint_cycle_count": {
+              "mean": 50.0,
+              "std": 0.0,
+              "values": [
+                50.0
+              ]
+            },
+            "natural_disjoint_cycle_delta_mean": {
+              "mean": 0.49940765619277955,
+              "std": 0.0,
+              "values": [
+                0.49940765619277955
+              ]
+            },
+            "rollout_evaluated_mazes_per_solver": {
+              "mean": 500.0,
+              "std": 0.0,
+              "values": [
+                500.0
+              ]
+            },
+            "rollout_binary_auroc": {
+              "mean": 0.907992375,
+              "std": 0.0,
+              "values": [
+                0.907992375
+              ]
+            },
+            "rollout_within_maze_hamming_spearman_rho": {
+              "mean": -0.18117654481700476,
+              "std": 0.0,
+              "values": [
+                -0.18117654481700476
+              ]
+            },
+            "rollout_within_maze_hamming_nonconst_frac": {
+              "mean": 0.972,
+              "std": 0.0,
+              "values": [
+                0.972
+              ]
+            },
+            "rollout_soft_auroc": {
+              "mean": 0.5652700625,
+              "std": 0.0,
+              "values": [
+                0.5652700625
+              ]
+            },
+            "rollout_soft_within_maze_bce_spearman_rho": {
+              "mean": -0.022461764705882358,
+              "std": 0.0,
+              "values": [
+                -0.022461764705882358
+              ]
+            },
+            "rollout_soft_within_maze_bce_nonconst_frac": {
+              "mean": 1.0,
+              "std": 0.0,
+              "values": [
+                1.0
+              ]
+            },
+            "rollout_by_solver": {
+              "dual_semiring_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 8000.0,
+                  "std": 0.0,
+                  "values": [
+                    8000.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.91986975,
+                  "std": 0.0,
+                  "values": [
+                    0.91986975
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.1442941812245989,
+                  "std": 0.0,
+                  "values": [
+                    -0.1442941812245989
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.74559975,
+                  "std": 0.0,
+                  "values": [
+                    0.74559975
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": -0.18923529411764708,
+                  "std": 0.0,
+                  "values": [
+                    -0.18923529411764708
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              },
+              "softmax_recall_loop_s42": {
+                "evaluated_mazes": {
+                  "mean": 500.0,
+                  "std": 0.0,
+                  "values": [
+                    500.0
+                  ]
+                },
+                "wrong_draft_count": {
+                  "mean": 8000.0,
+                  "std": 0.0,
+                  "values": [
+                    8000.0
+                  ]
+                },
+                "rollout_binary_auroc": {
+                  "mean": 0.896115,
+                  "std": 0.0,
+                  "values": [
+                    0.896115
+                  ]
+                },
+                "rollout_within_maze_hamming_spearman_rho": {
+                  "mean": -0.220246845232689,
+                  "std": 0.0,
+                  "values": [
+                    -0.220246845232689
+                  ]
+                },
+                "rollout_within_maze_hamming_nonconst_frac": {
+                  "mean": 0.944,
+                  "std": 0.0,
+                  "values": [
+                    0.944
+                  ]
+                },
+                "rollout_soft_auroc": {
+                  "mean": 0.384940375,
+                  "std": 0.0,
+                  "values": [
+                    0.384940375
+                  ]
+                },
+                "rollout_soft_within_maze_bce_spearman_rho": {
+                  "mean": 0.14431176470588233,
+                  "std": 0.0,
+                  "values": [
+                    0.14431176470588233
+                  ]
+                },
+                "rollout_soft_within_maze_bce_nonconst_frac": {
+                  "mean": 1.0,
+                  "std": 0.0,
+                  "values": [
+                    1.0
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
