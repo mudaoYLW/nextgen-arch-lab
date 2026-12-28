@@ -5,15 +5,34 @@
 [![Tech Note](https://img.shields.io/badge/Tech_Note-v0.2.0-10B981.svg)](docs/TECHNICAL_REPORT_V0.2.md)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB.svg)](pyproject.toml)
 
-[English](README.md) | **简体中文** · [English Tech Note v0.2.0](docs/TECHNICAL_REPORT_V0.2.md) · [文档总索引](docs/README.md) · [审计与重置记录](AUDIT_AND_RESET.md)
+[English](README.md) | **简体中文** · [**Phase 7 终局报告 (130.7M)**](docs/21_125m_fineweb_and_ruler.md) · [English Tech Note v0.2.0](docs/TECHNICAL_REPORT_V0.2.md) · [文档总索引](docs/README.md) · [审计与重置记录](AUDIT_AND_RESET.md)
 
-> **端到端 $O(T)$ 有界内容覆写情景记忆与混合序列架构实验仓**：在严格控制参数量、多随机种子与公认公开基准下，检验 **双记忆端到端 $O(T)$ 架构（`dual_memory_otm_anchored`：零 `[T, T]` Triton Flash SWA + 有界内容覆写情景 KV + 锚定多尺度块衰减）** 及 **`TriMemory` 系列** 与 **标准 Full-Attention Transformer（RoPE/NoPE）**、**Sliding-Window Transformer**、**官方 `fla` Gated DeltaNet（`gdn_fla_hybrid`）** 的真实性能与失败边界。
+> **端到端 $O(T)$ 有界内容覆写情景记忆与混合序列架构实验仓**：在严格控制参数量、多随机种子（`18M` 3 种子 / `130.7M × 2.0B` A100 单种子终局）与公认公开基准下，检验 **双记忆端到端 $O(T)$ 架构（`dual_memory_otm_anchored`：零 `[T, T]` Triton Flash SWA + 有界内容覆写情景 KV + 锚定多尺度块衰减）** 及 **`TriMemory` 系列** 与 **标准 Full-Attention Transformer（RoPE / YaRN）**、**Sliding-Window Transformer**、**官方 `fla` Gated DeltaNet（`gdn_fla_hybrid`）** 的真实性能与失败边界。
 >
 > **必读声明**：在 2026-12-25 的全仓逐行代码与原始 JSON 审计后，我们识别出 Phase 1（`Domain 1–6`，`docs/01..14`）中存在多处基线不公平、评测混杂与单种子方差问题。所有已核实问题、代码行号与新的科研铁律均已完整公开于 [**`AUDIT_AND_RESET.md`**](AUDIT_AND_RESET.md)。
 
 ---
 
-## 当前主线成果：Phase 6（整机端到端 $O(T)$ Flash SWA + 锚定多尺度衰减 `dual_memory_otm_anchored`）
+## Phase 7 / Phase A 终局（`v1.0`）：`130.7M × 2.0B` FineWeb-Edu 与真自回归 RULER（`2K..16K`）
+
+完整 100% JSON 核验报告：[**`docs/21_125m_fineweb_and_ruler.md`**](docs/21_125m_fineweb_and_ruler.md) · 原始 JSON：[`public_125m_fineweb_ruler.json`](results/public_bench/public_125m_fineweb_ruler.json)、[`public_a100_125m_scaling.json`](results/public_bench/public_a100_125m_scaling.json)（`NVIDIA A100-SXM4-40GB`，`d_model=768, L=12, H=12, W=128, M=512`，`7,630` 步 = `2.0B` 严格无重叠 FineWeb-Edu token，`seed=42`）。
+
+| 架构（`~130.7M` / `~92.1M` 非嵌入） | A100 实训吞吐 | FineWeb 流式 PPL `2K / 4K / 8K / 16K` ↓ | `32K` 状态增量显存 (`B=1`) | 真 2 步自回归 RULER 宏均值 `2K / 4K / 8K / 16K` ↑ | Post-SFT `PPL@2K` ↓ |
+|---|---:|---|---:|---|---:|
+| **`gdn_fla_hybrid`** *($O(1)$)* | `138.83k tok/s` | **`22.92 / 22.65 / 22.51 / 22.45`** | **`258.2 MiB`** | **`65.6% / 72.7% / 67.2% / 67.2%`** | `25.78` (`+2.87`) |
+| `dual_memory_otm_anchored` *($O(1)$)* | `121.85k tok/s` | `23.17 / 22.76 / 22.65 / 22.70` | `282.6 MiB` | `38.3% / 43.8% / 29.7% / 9.4%` | **`24.64`** (`+1.47`) |
+| `transformer_rope` *(Native, $O(T)$)* | **`143.98k tok/s`** | `23.30 / 24.17 / 27.70 / 45.44` | `1,412.8 MiB` | `44.5% / 41.4% / 10.2% / 0.0%` | `24.96` (`+1.65`) |
+| `transformer_rope` *(+ YaRN, $O(T)$)* | `143.98k tok/s` | `23.30 / 22.91 / 23.36 / 24.38` | `1,412.8 MiB` | `44.5% / 51.6% / 50.8% / 42.2%` | `24.96` |
+
+**Phase A 终局四项核心发现（零水分实证结论）：**
+1. **A100 算子与系统闭环验证**：Ampere `64×64` Flash SWA（`swa_ops.py`）在 `T=16384` 实现 **`40.14×` 加速**与 **`10.73×` 显存节省**（`1.47` vs `59.00 ms`）；零溢出 `opt_v3` `compact_ops.py` 在 `T=8192` 实现 **`16.10×` 加速**（`15.23` vs `245.19 ms`），单层激活显存锁死 **`722.9 MiB`**，重度淘汰流式一致误差仅 **`1.19e-6`**。
+2. **双 $O(1)$ 混合架构在 FineWeb-Edu PPL（`2K..16K`）全面击败全注意力 `RoPE` 及 `RoPE + YaRN`**：等 `2.0B` token 下，`gdn_fla_hybrid`（`22.45@16K`）与 `dual_memory_otm_anchored`（`22.70@16K`）在每个长度均优于 `transformer_rope + YaRN`（`24.38@16K`），同时将 `32K` 流式增量显存压缩 **`5.0×–5.5×`**（`258–283 MiB` vs `1,413 MiB`）。
+3. **决定性的 `18M → 130.7M` 规模反转（真自回归 RULER `2K..16K`）**：与欠训练 `18M` WT103（`gdn_fla_hybrid = 0%`）完全相反，放大至 `130.7M × 2.0B` 后，**闭环 `gdn_fla_hybrid` 以压倒性优势同时击败 `RoPE + YaRN` 与开环 `dual_memory_otm_anchored`**（`16K`: `67.2%` vs `42.2%` vs `9.4%`，其中 `mv_niah@16K = 87.5%` 且旧值污染 `0.0%`）。机理根因明确：在单序列 `1–6` 个事实（`N_facts << d_head=64`）区间内，GDN 的 4-tap `ShortConv1d` + 闭环 Delta Rule（$S_t = g_t S_{t-1} + \beta_t k_t (v_t - S_{t-1}^\top k_t)$）不存在槽位驱逐悬崖；而开环单 token `write_proj(u)` + 硬 Top-$M$ 在 `16K`（`M=512` 仅占 `3.1%` 预算）下被普通文本挤掉关键事实。零重训 Iso-State 扫描（`M=32..512`）单调提升 `RULER@4K`（`14.1% → 48.4%`），证实槽位具有真实因果作用，但在 `1.01×` GDN 等浮点状态预算（`M=32`）下仍大幅落后 GDN。`dual_memory_otm_anchored` 保留了两项局部优势：更低的 Post-SFT LM 遗忘（`+1.47` vs `+2.87` PPL）以及更高的分块流式推理速度（`1,390` vs `1,243 tok/s`）。
+4. **Phase A（`v1.0`）正式收官 → 转向 Phase 8**：开环静态写门控情景 KV **不应**替代闭环 Delta Rule 快权重作为核心序列记忆原语。Phase A 到此完结，不再继续微调静态写门控；**Phase 8（回归北极星）** 转向 **建立在 Delta-Rule/GDN 动力学之上的闭环惊奇度/预测误差快慢记忆 + 压缩映射测试时推理深度**。
+
+---
+
+## Phase 6 里程碑（`v0.2.0`，`18M` 3 种子基础）：整机端到端 $O(T)$ Flash SWA + 锚定多尺度衰减
 
 在 Phase 5 建成 5-Kernel 指针间接块递推 $O(T \cdot M \cdot D)$ 引擎 [`compact_ops.py`](src/ruleshift/public_bench/compact_ops.py) 的基础上，Phase 6 彻底扫清了第四/五轮外部代码审计指出的两道核心壁垒：
 1. **消除整机最后一块 $O(T^2)$ 掩码**：实现零 `[T, T]`、零原子加的 3-Kernel Triton Flash 滑动窗口注意力 [`swa_ops.py`](src/ruleshift/public_bench/swa_ops.py)（单层 `T=16384` 快 **`17.72×`**、降显存 **`31.99×`**，并在 `sm_80+` 上自动启用 `64×64` Tensor Core 分块），公平接入全部含 SWA 的架构；全 6 层 18M 整机横跨 `T=512 → 8192`（`16×` 长度）峰值显存仅增 **`+6.0 MiB`**（`4954.0 → 4960.0 MiB`）。
@@ -70,9 +89,9 @@
 | `tri_memory_v2` *(3-sys + $O(T^2)$ STE)* | **`99.6 / 95.2 / 92.0%`** | **`99.2 / 93.4 / 81.1%`** | **`99.3 / 86.6 / 43.6%`** *(M=32: **`92.5 / 67.2 / 36.3%`**)* | 课程 `0.35`: `64.7` / **`40.5%`** (`9.5%`) *(M=24: **`27.3 / 14.5%`**)* |
 | `dual_memory_otm*` *(2-sys + 硬 Top-$M$)* | — | — | `100.0 / 38.9 / 15.7%` *(M=32: `16.5 / 7.6 / 3.5%`)* | `0.12–0.15 / 0.11%` *(稀疏梯度鞍点卡死)* |
 
-- **Phase 6 核心结论与诚实边界**：(1) **全模型端到端 $O(T)$ 已打通**：`swa_ops.py` + `compact_ops.py` 让 18M 整机横跨 `T=512 → 8192` 峰值显存仅增 `+6.0 MiB`；(2) **锚定多尺度衰减 `dual_memory_otm_anchored` 坐实帕累托优势**：在收敛版 WT103 `T=512` 上拿到修复后 $O(1)$ 最佳且最稳 PPL（`61.63±0.70 / 55.32±0.52`，3/3 种子胜 `gdn_fla_hybrid` `-3.42/-4.25` 且 `@1024` 3/3 胜 `RoPE` `-1.11`），同时守住 `Passkey@4096 = 95.8 ± 7.2%`（比无锚定 `decay` 高 `+35.4pp`、方差缩 `6×`）；(3) **诚实边界**：① 原生 `T=2048`（`1200` 步欠收敛 + `8×` 重压缩）下 `gdn_fla_hybrid` 在背景 PPL 上仍小胜 `0.84–0.86 PPL` 且快 `1.39×`（但 Passkey `2K..8K` 全 `0.0%`，而 `anchored/decay` 达 `69.4% / 51.4%@8K`）；② 极稀疏（`<4%`）硬 Overwrite 下无 STE 硬 Top-$M$ 停在 `0.1%`；③ 下一步进入 **`125M × 2.5B` FineWeb-Edu（A100 等 Token + 等挂钟算力）+ RULER / BABILong** 正式规模验证。
+- **Phase 6 核心结论与诚实边界**：(1) **全模型端到端 $O(T)$ 已打通**：`swa_ops.py` + `compact_ops.py` 让 18M 整机横跨 `T=512 → 8192` 峰值显存仅增 `+6.0 MiB`；(2) **锚定多尺度衰减 `dual_memory_otm_anchored` 坐实帕累托优势**：在收敛版 WT103 `T=512` 上拿到修复后 $O(1)$ 最佳且最稳 PPL（`61.63±0.70 / 55.32±0.52`，3/3 种子胜 `gdn_fla_hybrid` `-3.42/-4.25` 且 `@1024` 3/3 胜 `RoPE` `-1.11`），同时守住 `Passkey@4096 = 95.8 ± 7.2%`（比无锚定 `decay` 高 `+35.4pp`、方差缩 `6×`）；(3) **诚实边界**：① 原生 `T=2048`（`1200` 步欠收敛 + `8×` 重压缩）下 `gdn_fla_hybrid` 在背景 PPL 上仍小胜 `0.84–0.86 PPL` 且快 `1.39×`（但 Passkey `2K..8K` 全 `0.0%`，而 `anchored/decay` 达 `69.4% / 51.4%@8K`）；② 极稀疏（`<4%`）硬 Overwrite 下无 STE 硬 Top-$M$ 停在 `0.1%`；③ 后续 `130.7M × 2.0B` FineWeb-Edu + 真自回归 RULER 验证已于上方 **Phase 7** 完结（见 [**`docs/21_125m_fineweb_and_ruler.md`**](docs/21_125m_fineweb_and_ruler.md)）。
 
-*(编年报告：Phase 2 [`docs/15`](docs/15_fair_audit_and_public_benchmarks.md) · V2 理论 [`docs/16`](docs/16_trimemory_theory_and_overflow_distillation.md) · Phase 3 [`docs/17`](docs/17_trimemory_v2_audit_and_results.md) · Phase 4 [`docs/18`](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md) · Phase 5 [`docs/19`](docs/19_otm_compact_episodic_memory.md) · **Phase 6 端到端 $O(T)$ 与锚定衰减 [`docs/20`](docs/20_flash_swa_and_anchored_decay.md)** · **English Tech Note [`v0.2.0`](docs/TECHNICAL_REPORT_V0.2.md)**。)*
+*(编年报告：Phase 2 [`docs/15`](docs/15_fair_audit_and_public_benchmarks.md) · V2 理论 [`docs/16`](docs/16_trimemory_theory_and_overflow_distillation.md) · Phase 3 [`docs/17`](docs/17_trimemory_v2_audit_and_results.md) · Phase 4 [`docs/18`](docs/18_triton_zero_quad_vram_synergy_and_curriculum.md) · Phase 5 [`docs/19`](docs/19_otm_compact_episodic_memory.md) · Phase 6 [`docs/20`](docs/20_flash_swa_and_anchored_decay.md) · **Phase 7 终局 130.7M FineWeb-Edu & RULER [`docs/21`](docs/21_125m_fineweb_and_ruler.md)** · English Tech Note [`v0.2.0`](docs/TECHNICAL_REPORT_V0.2.md)。)*
 
 ---
 
@@ -116,7 +135,7 @@ with torch.no_grad():
     print("parallel vs streaming max diff:", diff)
 ```
 
-### 一键复现 Phase 6 实验与图表
+### 一键复现 Phase 6 & Phase 7 实验与图表
 
 ```bash
 # 1. CUDA 8 梯度与 SWA 数值对齐 + T=512..16384 整机 O(T) 扩展律
@@ -138,7 +157,13 @@ uv run --extra bench python scripts/run_public_text_lm.py \
   --passkey-lengths 2048,4096,8192 --seeds 42,123,777 \
   --out results/public_bench/public_wikitext103_p6_t2048_5arm_3seed.json
 
-# 4. 直接由原始 JSON 重绘全部 v0.2.0 图表
+# 4. Phase 7 A100 130.7M × 2.0B FineWeb-Edu + 真自回归 RULER (2K..16K) + Iso-State 扫描
+uv run --extra bench python scripts/run_125m_fineweb.py \
+  --models dual_memory_otm_anchored,gdn_fla_hybrid,transformer_rope \
+  --steps 7630 --batch-size 16 --grad-accum 8 --seq-len 2048 \
+  --out results/public_bench/public_125m_fineweb_ruler.json
+
+# 5. 直接由原始 JSON 重绘全部 v0.2.0 图表
 uv run --extra viz python scripts/plot_v02_figures.py
 ```
 
@@ -146,13 +171,14 @@ uv run --extra viz python scripts/plot_v02_figures.py
 
 ## 仓库结构
 
-- [`AUDIT_AND_RESET.md`](AUDIT_AND_RESET.md)：Phase 1 全仓代码/数据审计明细与 Phase 2–6 实验规范
-- [`LINEAGE.md`](LINEAGE.md)：去夸大化的架构演进与证伪记录（`Gen 0 → Phase 6`）
-- [`src/ruleshift/public_bench/`](src/ruleshift/public_bench/)：核心端到端 $O(T)$ 算子（`compact_ops.py`、`swa_ops.py`、`triton_ops.py`）、架构模型与公开基准（MQAR / Overwrite / WikiText-103 + Passkey）
-- [`src/ruleshift/stream/`](src/ruleshift/stream/)：纯 Token 流 `TriMemoryTransformer`（`A10`）及修复后的公平基线（`M0-Full / M0-NoPE / M1-GDN / M2-Titans`）
+- [`AUDIT_AND_RESET.md`](AUDIT_AND_RESET.md)：Phase 1 全仓代码/数据审计明细与 Phase 2–7 实验规范
+- [`LINEAGE.md`](LINEAGE.md)：去夸大化的架构演进与证伪记录（`Gen 0 → Phase 7`）
+- [`src/ruleshift/public_bench/`](src/ruleshift/public_bench/)：核心端到端 $O(T)$ 算子（`compact_ops.py`、`swa_ops.py`、`triton_ops.py`）、架构模型（含 YaRN）与公开基准（MQAR / Overwrite / WikiText-103 + Passkey / `fineweb.py` / 真自回归 `ruler.py`）
+- [`src/ruleshift/stream/`](src/ruleshift/stream/)：纯 Token 流 `TriMemoryTransformer`（`A10`）、`StaticKVCache` 及修复后的公平基线（`M0-Full / M0-NoPE / M1-GDN / M2-Titans`）
 - [`src/ruleshift/models/`](src/ruleshift/models/)、[`domains/`](src/ruleshift/domains/)、[`baselines/`](src/ruleshift/baselines/)：Phase 1 合成沙盒（Domain 1–4，历史归档）
 - [`src/ruleshift/sts2/`](src/ruleshift/sts2/) 与 [`rust/a10_rs_vec/`](rust/a10_rs_vec/)：Phase 1 Domain 6 真实 STS2 可选研究接口与 Rust/Triton 引擎（`A12-LWM` / `A12-TCR` 已按审计结论暂停归档）
-- [`docs/`](docs/README.md)、[`assets/`](assets/) 与 [`results/`](results/)：技术报告、编年文档索引、复现图表与全部原始 JSON 数据归档
+- [`tests/`](tests/)：70 项单元测试（8 路有限差分梯度、严格因果、流式一致、真自回归 RULER、`weight_decay` 审计）
+- [`docs/`](docs/README.md)、[`assets/`](assets/) 与 [`results/`](results/)：Phase 7 `v1.0` 终局报告、技术报告、编年文档索引、复现图表与全部原始 JSON 数据归档
 
 ---
 

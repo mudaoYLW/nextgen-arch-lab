@@ -5,18 +5,37 @@
 [![Tech Note](https://img.shields.io/badge/Tech_Note-v0.2.0-10B981.svg)](docs/TECHNICAL_REPORT_V0.2.md)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB.svg)](pyproject.toml)
 
-**English** | [简体中文](README_zh.md) · [Technical Note v0.2.0](docs/TECHNICAL_REPORT_V0.2.md) · [Docs Index](docs/README.md) · [Audit & Reset Log](AUDIT_AND_RESET.md)
+**English** | [简体中文](README_zh.md) · [**Phase 7 Capstone (130.7M)**](docs/21_125m_fineweb_and_ruler.md) · [Technical Note v0.2.0](docs/TECHNICAL_REPORT_V0.2.md) · [Docs Index](docs/README.md) · [Audit & Reset Log](AUDIT_AND_RESET.md)
 
 ---
 
 **End-to-End $O(T)$ Bounded Content-Overwrite Episodic Memory & Hybrid Sequence Architectures.**  
-An open research laboratory investigating whether pairing local sliding-window attention with a **capacity-bounded, content-overwrite episodic KV memory** (`CompactEpisodicV3Layer`) achieves both $O(T)$ training / $O(1)$ streaming state and exact long-horizon retrieval—benchmarked strictly under controlled parameter budgets, 3 random seeds, raw committed JSON logs, and explicit failure boundaries against full-attention RoPE and official `fla` Gated DeltaNet (`gdn_fla_hybrid`).
+An open research laboratory investigating whether pairing local sliding-window attention with a **capacity-bounded, content-overwrite episodic KV memory** (`CompactEpisodicV3Layer`) achieves both $O(T)$ training / $O(1)$ streaming state and exact long-horizon retrieval—benchmarked strictly under controlled parameter budgets, raw committed JSON logs, and explicit failure boundaries against full-attention RoPE (+ YaRN) and official `fla` Gated DeltaNet (`gdn_fla_hybrid`).
 
-> **Research Integrity Notice:** Every Phase 2–6 number below is extracted directly from committed raw JSONs in [`results/public_bench/`](results/public_bench/) (`streaming=True`, 3 seeds `42, 123, 777`). Early Phase 1 exploratory experiments (`docs/01..14`) underwent a line-by-line forensic audit documented transparently in [`AUDIT_AND_RESET.md`](AUDIT_AND_RESET.md) and are archived separately below.
+> **Research Integrity Notice:** Every Phase 2–7 number below is extracted programmatically from committed raw JSONs in [`results/public_bench/`](results/public_bench/) (`streaming=True`; 3 seeds `42, 123, 777` at `18M`, single-seed `seed=42` at `130.7M × 2.0B` A100). Early Phase 1 exploratory experiments (`docs/01..14`) underwent a line-by-line forensic audit documented transparently in [`AUDIT_AND_RESET.md`](AUDIT_AND_RESET.md) and are archived separately below.
 
 ---
 
-## Key Contributions (`v0.2.0` / Phase 6)
+## Phase 7 / Phase A Capstone (`v1.0`): `130.7M × 2.0B` FineWeb-Edu & True-AR RULER (`2K..16K`)
+
+Full JSON-verified report: [**`docs/21_125m_fineweb_and_ruler.md`**](docs/21_125m_fineweb_and_ruler.md) · Raw JSONs: [`public_125m_fineweb_ruler.json`](results/public_bench/public_125m_fineweb_ruler.json), [`public_a100_125m_scaling.json`](results/public_bench/public_a100_125m_scaling.json) (`NVIDIA A100-SXM4-40GB`, `d_model=768, L=12, H=12, W=128, M=512`, `7,630` steps = `2.0B` disjoint FineWeb-Edu tokens, `seed=42`).
+
+| Model (`~130.7M` / `~92.1M` non-emb) | A100 Train Speed | Held-Out FineWeb PPL `2K / 4K / 8K / 16K` ↓ | `32K` Delta VRAM (`B=1`) | True 2-Step AR RULER Macro `2K / 4K / 8K / 16K` ↑ | Post-SFT `PPL@2K` ↓ |
+|---|---:|---|---:|---|---:|
+| **`gdn_fla_hybrid`** *($O(1)$)* | `138.83k tok/s` | **`22.92 / 22.65 / 22.51 / 22.45`** | **`258.2 MiB`** | **`65.6% / 72.7% / 67.2% / 67.2%`** | `25.78` (`+2.87`) |
+| `dual_memory_otm_anchored` *($O(1)$)* | `121.85k tok/s` | `23.17 / 22.76 / 22.65 / 22.70` | `282.6 MiB` | `38.3% / 43.8% / 29.7% / 9.4%` | **`24.64`** (`+1.47`) |
+| `transformer_rope` *(Native, $O(T)$)* | **`143.98k tok/s`** | `23.30 / 24.17 / 27.70 / 45.44` | `1,412.8 MiB` | `44.5% / 41.4% / 10.2% / 0.0%` | `24.96` (`+1.65`) |
+| `transformer_rope` *(+ YaRN, $O(T)$)* | `143.98k tok/s` | `23.30 / 22.91 / 23.36 / 24.38` | `1,412.8 MiB` | `44.5% / 51.6% / 50.8% / 42.2%` | `24.96` |
+
+**Four Decisive Phase A Conclusions (Zero-Hype Verdict):**
+1. **A100 Triton Scaling Verified:** Ampere `64×64` Flash SWA (`swa_ops.py`) reaches **`40.14×` speedup** and **`10.73×` lower VRAM** at `T=16384` (`1.47` vs `59.00 ms`), while zero-spill `opt_v3` `compact_ops.py` reaches **`16.10×` speedup** at `T=8192` (`15.23` vs `245.19 ms`) with flat **`722.9 MiB`** activation VRAM and **`1.19e-6`** heavy-eviction streaming parity.
+2. **Both $O(1)$ Hybrids Beat Full-Attention `RoPE` & `RoPE + YaRN` on FineWeb-Edu PPL (`2K..16K`):** At `2.0B` tokens, both `gdn_fla_hybrid` (`22.45@16K`) and `dual_memory_otm_anchored` (`22.70@16K`) strictly beat `transformer_rope + YaRN` (`24.38@16K`) at every length while cutting `32K` state VRAM by **`5.0×–5.5×`** (`258–283 MiB` vs `1,413 MiB`).
+3. **Decisive `18M → 130.7M` Scale Reversal on True-AR RULER (`2K..16K`):** Unlike undertrained `18M` WT103 (`gdn_fla_hybrid = 0%` Passkey), at `130.7M × 2.0B` **`gdn_fla_hybrid` decisively defeats both `RoPE + YaRN` and `dual_memory_otm_anchored`** (`67.2%` vs `42.2%` vs `9.4%` at `16K`, including `mv_niah@16K = 87.5%` with `0.0%` stale error). Open-loop single-token `write_proj(u)` + hard Top-$M$ eviction saturates `M=512` at `8K–16K` (`3.1%` budget), whereas GDN's 4-tap `ShortConv1d` + closed-loop Delta Rule excels when `N_facts (1–6) << d_head (64)`. Zero-retrain Iso-State (`M=32..512`) monotonically scales `dual_memory_otm_anchored` `RULER@4K` (`14.1% → 48.4%`), confirming causal slot utility, but trails GDN sharply at `1.01×` float parity (`M=32`). `dual_memory_otm_anchored` retains lower Post-SFT LM forgetting (`+1.47` vs `+2.87` PPL) and faster chunked streaming than GDN (`1,390` vs `1,243 tok/s`).
+4. **Phase A (`v1.0`) Formally Closed → Phase 8 Pivot:** Open-loop static-write-gate episodic KV should **not** replace closed-loop delta-rule fast weights as the core sequence memory primitive. Phase A stops here; **Phase 8 (Return to North Star)** pivots to **closed-loop surprise/prediction-error fast-slow memory (built atop Delta-Rule/GDN dynamics) + contractive test-time reasoning depth**.
+
+---
+
+## Key Contributions (`v0.2.0` / Phase 6 — `18M` 3-Seed Foundation)
 
 1. **Whole-Model End-to-End $O(T)$ Training ([`swa_ops.py`](src/ruleshift/public_bench/swa_ops.py) + [`compact_ops.py`](src/ruleshift/public_bench/compact_ops.py))**
    - **Zero-`[T, T]` 3-Kernel Triton Flash SWA (`swa_ops.py`)**: Exact causal sliding window ($0 \le i - j < W$), zero atomics, FP16/BF16 Tensor Core autocast alignment (`64×64` tiles on `sm_80+`), delivering **`17.72×` faster** execution and **`31.99×` less activation VRAM** than PyTorch masked SDPA at `T=16384`.
@@ -76,10 +95,10 @@ Source: [`public_wikitext103_p6_t2048_5arm_3seed.json`](results/public_bench/pub
 | `dual_memory_otm_decay` *($O(T)$)* | `32.0k/s` | `74.46 ± 0.56` | `69.47 ± 0.54` | `66.7 / 63.9 / 51.4%` | `16.7 / 16.7 / 2.8%` |
 | **`dual_memory_otm_anchored`** *($O(T)$)* | `32.0k/s` | `73.29 ± 1.75` | `68.25 ± 1.54` | **`69.4 / 44.4 / 31.9%`** | **`41.7 / 26.4 / 19.4%`** |
 
-**Honest Limitations & Next Milestone (A100 Scale-Up):**
+**Phase 6 Limitations (Followed Up in Phase 7 Above):**
 1. **Diffuse Background PPL at `8×` Compression (`T=2048, 1200` steps):** `dual_memory_otm_anchored` beats unanchored `decay` on 3/3 seeds and is one of only two models achieving non-zero `8K (32×M)` Passkey recall, **but `gdn_fla_hybrid` still wins background PPL by `~0.85 PPL` (`72.45 / 67.39`) at `1.39×` higher throughput** in this under-stepped regime.
 2. **Ultra-Sparse Synthetic Cold Start:** On `<4%`-supervised hard `random_filler=True` Overwrite ([`public_overwrite_randfiller_otm_3seed.json`](results/public_bench/public_overwrite_randfiller_otm_3seed.json)), hard pointer Top-$M$ without STE stalls at chance (`0.12–0.15%`).
-3. **Model & Data Scale:** All real-text runs so far are 18M on WikiText-103. Next: **`125M × 2.0B–2.5B` FineWeb-Edu on A100** (reporting both equal-token and equal-wall-clock curves against FlashAttention YaRN-RoPE and `gdn_fla_hybrid`) + **RULER / BABILong**.
+3. **130.7M × 2.0B Scale-Up Completed:** The `130.7M × 2.0B` FineWeb-Edu + true 2-step autoregressive RULER (`2K..16K`) + Iso-State (`M=32..512`) A100 showdown is now complete and reported above and in [**`docs/21_125m_fineweb_and_ruler.md`**](docs/21_125m_fineweb_and_ruler.md).
 
 ---
 
@@ -92,7 +111,7 @@ uv sync
 uv run pytest -q
 ```
 
-To run WikiText-103 benchmarks or regenerate plots, install optional extras:
+To run WikiText-103 / FineWeb-Edu benchmarks or regenerate plots, install optional extras:
 
 ```bash
 uv sync --extra bench --extra viz
@@ -124,7 +143,7 @@ with torch.no_grad():
     print("max parallel-vs-streaming diff:", float((y_parallel - y_stream).abs().max()))
 ```
 
-### Reproducing Phase 6 Benchmarks & Figures
+### Reproducing Phase 6 & Phase 7 Benchmarks
 
 ```bash
 # 1. CUDA 8-grad / SWA numerical parity + T=512..16384 O(T) scaling benchmark
@@ -146,7 +165,13 @@ uv run --extra bench python scripts/run_public_text_lm.py \
   --passkey-lengths 2048,4096,8192 --seeds 42,123,777 \
   --out results/public_bench/public_wikitext103_p6_t2048_5arm_3seed.json
 
-# 4. Regenerate README / Tech Note figures directly from committed JSONs
+# 4. Phase 7 A100 130.7M x 2.0B FineWeb-Edu + True-AR RULER (2K..16K) + Iso-State sweep
+uv run --extra bench python scripts/run_125m_fineweb.py \
+  --models dual_memory_otm_anchored,gdn_fla_hybrid,transformer_rope \
+  --steps 7630 --batch-size 16 --grad-accum 8 --seq-len 2048 \
+  --out results/public_bench/public_125m_fineweb_ruler.json
+
+# 5. Regenerate v0.2.0 README / Tech Note figures directly from committed JSONs
 uv run --extra viz python scripts/plot_v02_figures.py
 ```
 
@@ -155,21 +180,23 @@ uv run --extra viz python scripts/plot_v02_figures.py
 ## Repository Structure
 
 ```text
-├── src/ruleshift/public_bench/   # Core Phase 2-6 operators, models & benchmarks
-│   ├── compact_ops.py            # 5-kernel O(T*M*D) pointer-indirected Triton episodic memory
-│   ├── swa_ops.py                # 3-kernel O(T*W*D) zero-[T,T] Triton Flash SWA
+├── src/ruleshift/public_bench/   # Core Phase 2-7 operators, models & benchmarks
+│   ├── compact_ops.py            # 5-kernel O(T*M*D) pointer-indirected Triton episodic memory (opt_v3)
+│   ├── swa_ops.py                # 3-kernel O(T*W*D) zero-[T,T] Triton Flash SWA (Ampere 64x64)
 │   ├── triton_ops.py             # Zero-[B,H,T,T] Triton ops for TriMemory V2 / WY
-│   ├── models.py                 # CompactEpisodicV3Layer, PublicSequenceLM, split_weight_decay_params
+│   ├── models.py                 # CompactEpisodicV3Layer, PublicSequenceLM, YaRN, split_weight_decay_params
+│   ├── fineweb.py                # FineWeb-Edu GPT-2 BPE shard cache & zero-wraparound loader
+│   ├── ruler.py                  # True 2-step AR 4-task natural-English RULER suite (2K..16K)
 │   ├── mqar.py                   # Fair MQAR & Stateful Overwrite benchmarks
 │   └── text_lm.py                # WikiText-103 GPT-2 BPE & multi-template Passkey
-├── src/ruleshift/stream/         # Pure-token streaming TriMemory & repaired baselines
-├── scripts/                      # Benchmark runners & reproducible plotting script
-├── tests/                        # 64 unit tests (FD gradients, causality, streaming parity, WD audit)
-├── results/public_bench/         # Raw 3-seed JSON logs backing every table & plot
+├── src/ruleshift/stream/         # Pure-token streaming TriMemory, StaticKVCache & repaired baselines
+├── scripts/                      # Benchmark runners (18M T4 & 130.7M A100) & plotting scripts
+├── tests/                        # 70 unit tests (FD gradients, causality, streaming parity, true-AR RULER, WD audit)
+├── results/public_bench/         # Raw committed JSON logs backing every Phase 2-7 table & plot
 ├── assets/                       # Generated v0.2.0 figures
-├── docs/                         # Technical Notes (v0.2.0, v0.1.0) & full chronological reports (docs/README.md)
+├── docs/                         # Phase 7 v1.0 Capstone, Tech Notes (v0.2.0, v0.1.0) & full log (docs/README.md)
 ├── AUDIT_AND_RESET.md            # Line-by-line forensic audit of Phase 1 & methodology reset
-└── LINEAGE.md                    # Architecture lineage & falsification log (Gen 0 -> Phase 6)
+└── LINEAGE.md                    # Architecture lineage & falsification log (Gen 0 -> Phase 7)
 ```
 
 ---

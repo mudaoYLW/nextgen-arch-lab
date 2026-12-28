@@ -1,20 +1,22 @@
 # Documentation Index
 
-This directory contains the self-contained English Technical Notes, the rigorous Phase 2–6 public-benchmark reports, and the preserved Phase 1 exploratory logs.
+This directory contains the Phase A `v1.0` capstone report, self-contained English Technical Notes, the rigorous Phase 2–7 public-benchmark reports, and the preserved Phase 1 exploratory logs.
 
-## Technical Notes (Start Here)
+## Technical Notes & Capstone (Start Here)
 
 | Document | Version | Summary |
 |---|---|---|
-| [**`TECHNICAL_REPORT_V0.2.md`**](TECHNICAL_REPORT_V0.2.md) | **v0.2.0 (Current)** | End-to-end $O(T)$ Flash SWA (`swa_ops.py`) + $O(T \cdot M \cdot D)$ Triton episodic memory (`compact_ops.py`), Anchored Multi-Timescale Decay (`dual_memory_otm_anchored`), weight-decay audit fix, 3-seed WikiText-103 / Passkey / Overwrite results, and explicit failure boundaries. |
+| [**`21_125m_fineweb_and_ruler.md`**](21_125m_fineweb_and_ruler.md) | **Phase A `v1.0` Capstone (Latest)** | Controlled `130.7M × 2.0B` FineWeb-Edu 3-arm A100 showdown (`dual_memory_otm_anchored` vs `gdn_fla_hybrid` vs `transformer_rope + YaRN`), A100 `40.14×` / `16.10×` Triton scaling, `2K..16K` streaming PPL & `32K` VRAM, true 2-step autoregressive RULER (`2K..16K`), zero-retrain Iso-State (`M=32..512`), honest `18M → 130.7M` scale-reversal diagnosis, and Phase 8 handoff. |
+| [**`TECHNICAL_REPORT_V0.2.md`**](TECHNICAL_REPORT_V0.2.md) | v0.2.0 (Phase 6) | End-to-end $O(T)$ Flash SWA (`swa_ops.py`) + $O(T \cdot M \cdot D)$ Triton episodic memory (`compact_ops.py`), Anchored Multi-Timescale Decay (`dual_memory_otm_anchored`), weight-decay audit fix, 3-seed WikiText-103 / Passkey / Overwrite results, and explicit failure boundaries. |
 | [`TECHNICAL_REPORT_V0.1.md`](TECHNICAL_REPORT_V0.1.md) | v0.1.0 (Snapshot) | Immutable Phase 5 snapshot introducing the 5-kernel $O(T \cdot M \cdot D)$ Triton engine (`dual_memory_otm`). |
 
-## Core Public-Benchmark Research Log (Phase 2 – Phase 6)
+## Core Public-Benchmark Research Log (Phase 2 – Phase 7)
 
-All metrics in Phases 2–6 are backed by raw committed JSONs in [`../results/public_bench/`](../results/public_bench/).
+All metrics in Phases 2–7 are backed by raw committed JSONs in [`../results/public_bench/`](../results/public_bench/).
 
 - [**`../AUDIT_AND_RESET.md`**](../AUDIT_AND_RESET.md) — Forensic line-by-line audit of Phase 1 (`Domain 1–6`) and strict experimental methodology reset.
-- [**`../LINEAGE.md`**](../LINEAGE.md) — Unvarnished architecture lineage & falsification log (`Gen 0 → Phase 6`).
+- [**`../LINEAGE.md`**](../LINEAGE.md) — Unvarnished architecture lineage & falsification log (`Gen 0 → Phase 7`).
+- [**`21_125m_fineweb_and_ruler.md`**](21_125m_fineweb_and_ruler.md) — **Phase 7 (Phase A `v1.0` Capstone)**: `130.7M × 2.0B` FineWeb-Edu 3-arm A100 showdown, true 2-step AR RULER (`2K..16K`), Iso-State `M=32..512`, and `18M → 130.7M` scale-reversal verdict.
 - [**`20_flash_swa_and_anchored_decay.md`**](20_flash_swa_and_anchored_decay.md) — **Phase 6**: Whole-model $O(T)$ Flash SWA, Anchored Multi-Timescale Decay, `weight_decay` causal fix, native `T=2048` 5-arm showdown, and hard Overwrite negative result.
 - [**`19_otm_compact_episodic_memory.md`**](19_otm_compact_episodic_memory.md) — **Phase 5**: Pointer-indirected 5-kernel $O(T \cdot M \cdot D)$ Triton episodic engine (`dual_memory_otm`) and `T=512..8192` scaling.
 - [**`18_triton_zero_quad_vram_synergy_and_curriculum.md`**](18_triton_zero_quad_vram_synergy_and_curriculum.md) — **Phase 4**: Zero-`[B,H,T,T]` Triton ops, `StaticKVCache`, Occam's-razor `no_scratch` ablation, and Overwrite curriculum.
