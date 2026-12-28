@@ -1,0 +1,335 @@
+{
+  "gpu": "NVIDIA A100-SXM4-40GB",
+  "scale": "125m",
+  "swa_parity": {
+    "has_triton": true,
+    "fp32_T197_W64": {
+      "out": 1.9073486328125e-06,
+      "dQ": 2.7418136596679688e-06,
+      "dK": 3.5762786865234375e-06,
+      "dV": 2.86102294921875e-06
+    },
+    "fp32_T128_W17": {
+      "out": 1.6689300537109375e-06,
+      "dQ": 2.2649765014648438e-06,
+      "dK": 2.2649765014648438e-06,
+      "dV": 1.6689300537109375e-06
+    },
+    "bfloat16_T512_W64": {
+      "out": 0.001953125,
+      "dQ": 0.015625,
+      "dK": 0.015625,
+      "dV": 0.0009765625
+    }
+  },
+  "parity": {
+    "has_triton": true,
+    "shape": {
+      "B": 4,
+      "H": 4,
+      "T": 128,
+      "D": 64,
+      "C": 32,
+      "M": 48
+    },
+    "ieee_fp32": {
+      "y": 9.5367431640625e-07,
+      "w_sum": 5.587935447692871e-09,
+      "dQ": 3.24249267578125e-05,
+      "dK": 2.86102294921875e-05,
+      "dV": 9.5367431640625e-07,
+      "dW": 9.5367431640625e-06,
+      "dBeta": 7.152557373046875e-06,
+      "dEta": 9.5367431640625e-07,
+      "dTau": 3.386160187801579e-07,
+      "dGamma": 1.621246337890625e-05
+    },
+    "tf32_tc": {
+      "y": 0.006124973297119141,
+      "w_sum": 5.1841139793395996e-05,
+      "dQ": 0.1286773681640625,
+      "dK": 0.140533447265625,
+      "dV": 0.007053256034851074,
+      "dW": 0.03571891784667969,
+      "dBeta": 0.038636207580566406,
+      "dEta": 0.0075550079345703125,
+      "dTau": 0.04213213920593262,
+      "dGamma": 0.019895553588867188
+    },
+    "bf16_tc": {
+      "y": 0.015825390815734863,
+      "w_sum": 8.086487650871277e-05,
+      "dQ": 0.28156280517578125,
+      "dK": 0.256561279296875,
+      "dV": 0.01659703254699707,
+      "dW": 0.19753646850585938,
+      "dBeta": 0.14353132247924805,
+      "dEta": 0.010102421045303345,
+      "dTau": 0.05613331496715546,
+      "dGamma": 0.13725757598876953
+    },
+    "cuda_heavy_eviction_streaming_max_diff_dual_memory_otm": 1.430511474609375e-06,
+    "cuda_heavy_eviction_streaming_max_diff_dual_memory_otm_decay": 1.430511474609375e-06,
+    "cuda_heavy_eviction_streaming_max_diff_dual_memory_otm_anchored": 1.1920928955078125e-06
+  },
+  "swa_scaling": {
+    "total_tokens": 16384,
+    "H": 12,
+    "D": 64,
+    "W": 128,
+    "dtype": "torch.bfloat16",
+    "by_T": {
+      "512": {
+        "B": 32,
+        "T": 512,
+        "swa_masked_sdpa_O_T2": {
+          "ms_per_step": 3.09,
+          "tok_per_s": 5302079.6,
+          "peak_act_mib": 265.3
+        },
+        "swa_triton_flash_O_TW": {
+          "ms_per_step": 1.59,
+          "tok_per_s": 10308535.1,
+          "peak_act_mib": 264.8
+        }
+      },
+      "1024": {
+        "B": 16,
+        "T": 1024,
+        "swa_masked_sdpa_O_T2": {
+          "ms_per_step": 5.02,
+          "tok_per_s": 3264813.4,
+          "peak_act_mib": 266.8
+        },
+        "swa_triton_flash_O_TW": {
+          "ms_per_step": 1.62,
+          "tok_per_s": 10118849.4,
+          "peak_act_mib": 264.8
+        }
+      },
+      "2048": {
+        "B": 8,
+        "T": 2048,
+        "swa_masked_sdpa_O_T2": {
+          "ms_per_step": 8.93,
+          "tok_per_s": 1834290.6,
+          "peak_act_mib": 272.8
+        },
+        "swa_triton_flash_O_TW": {
+          "ms_per_step": 1.44,
+          "tok_per_s": 11366749.1,
+          "peak_act_mib": 264.8
+        }
+      },
+      "4096": {
+        "B": 4,
+        "T": 4096,
+        "swa_masked_sdpa_O_T2": {
+          "ms_per_step": 13.78,
+          "tok_per_s": 1188837.1,
+          "peak_act_mib": 296.8
+        },
+        "swa_triton_flash_O_TW": {
+          "ms_per_step": 1.45,
+          "tok_per_s": 11337576.6,
+          "peak_act_mib": 264.8
+        }
+      },
+      "8192": {
+        "B": 2,
+        "T": 8192,
+        "swa_masked_sdpa_O_T2": {
+          "ms_per_step": 27.91,
+          "tok_per_s": 586980.7,
+          "peak_act_mib": 728.8
+        },
+        "swa_triton_flash_O_TW": {
+          "ms_per_step": 1.47,
+          "tok_per_s": 11160930.8,
+          "peak_act_mib": 264.8
+        }
+      },
+      "16384": {
+        "B": 1,
+        "T": 16384,
+        "swa_masked_sdpa_O_T2": {
+          "ms_per_step": 59.0,
+          "tok_per_s": 277685.0,
+          "peak_act_mib": 2840.9
+        },
+        "swa_triton_flash_O_TW": {
+          "ms_per_step": 1.47,
+          "tok_per_s": 11121196.7,
+          "peak_act_mib": 264.8
+        }
+      }
+    }
+  },
+  "single_layer_scaling": {
+    "total_tokens": 16384,
+    "D": 768,
+    "H": 12,
+    "C": 32,
+    "M": 512,
+    "by_T": {
+      "512": {
+        "B": 32,
+        "T": 512,
+        "tri_v2_no_scratch_O_T2": {
+          "ms_per_step": 22.97,
+          "tok_per_s": 713296.5,
+          "peak_act_mib": 817.8
+        },
+        "compact_epi_v3_O_TM": {
+          "ms_per_step": 10.56,
+          "tok_per_s": 1550824.6,
+          "peak_act_mib": 720.7
+        }
+      },
+      "1024": {
+        "B": 16,
+        "T": 1024,
+        "tri_v2_no_scratch_O_T2": {
+          "ms_per_step": 38.82,
+          "tok_per_s": 422098.9,
+          "peak_act_mib": 925.9
+        },
+        "compact_epi_v3_O_TM": {
+          "ms_per_step": 11.64,
+          "tok_per_s": 1407412.8,
+          "peak_act_mib": 721.8
+        }
+      },
+      "2048": {
+        "B": 8,
+        "T": 2048,
+        "tri_v2_no_scratch_O_T2": {
+          "ms_per_step": 70.01,
+          "tok_per_s": 234019.7,
+          "peak_act_mib": 1142.2
+        },
+        "compact_epi_v3_O_TM": {
+          "ms_per_step": 12.5,
+          "tok_per_s": 1311095.3,
+          "peak_act_mib": 722.6
+        }
+      },
+      "4096": {
+        "B": 4,
+        "T": 4096,
+        "tri_v2_no_scratch_O_T2": {
+          "ms_per_step": 131.25,
+          "tok_per_s": 124830.6,
+          "peak_act_mib": 1575.7
+        },
+        "compact_epi_v3_O_TM": {
+          "ms_per_step": 13.98,
+          "tok_per_s": 1171770.9,
+          "peak_act_mib": 722.8
+        }
+      },
+      "8192": {
+        "B": 2,
+        "T": 8192,
+        "tri_v2_no_scratch_O_T2": {
+          "ms_per_step": 245.19,
+          "tok_per_s": 66822.9,
+          "peak_act_mib": 2445.8
+        },
+        "compact_epi_v3_O_TM": {
+          "ms_per_step": 15.23,
+          "tok_per_s": 1075534.4,
+          "peak_act_mib": 722.9
+        }
+      }
+    }
+  },
+  "full_125m_scaling": {
+    "scale": "125m",
+    "total_tokens": 16384,
+    "d_model": 768,
+    "n_layers": 12,
+    "n_heads": 12,
+    "window_size": 128,
+    "C": 32,
+    "M": 512,
+    "amp_dtype": "torch.bfloat16",
+    "by_T": {
+      "2048": {
+        "B": 8,
+        "T": 2048,
+        "transformer_rope": {
+          "params_total": 130666752,
+          "params_non_emb": 92033280,
+          "ms_per_step": 179.62,
+          "tok_per_s": 91213.5,
+          "peak_vram_mib": 18287.9
+        },
+        "gdn_fla_hybrid": {
+          "params_total": 130832400,
+          "params_non_emb": 92198928,
+          "ms_per_step": 167.96,
+          "tok_per_s": 97549.9,
+          "peak_vram_mib": 18162.6
+        },
+        "dual_memory_otm_anchored": {
+          "params_total": 130721712,
+          "params_non_emb": 92088240,
+          "ms_per_step": 199.28,
+          "tok_per_s": 82217.7,
+          "peak_vram_mib": 18316.7
+        }
+      },
+      "4096": {
+        "B": 4,
+        "T": 4096,
+        "transformer_rope": {
+          "params_total": 130666752,
+          "params_non_emb": 92033280,
+          "ms_per_step": 192.85,
+          "tok_per_s": 84955.4,
+          "peak_vram_mib": 18301.1
+        },
+        "gdn_fla_hybrid": {
+          "params_total": 130832400,
+          "params_non_emb": 92198928,
+          "ms_per_step": 168.57,
+          "tok_per_s": 97192.0,
+          "peak_vram_mib": 18165.7
+        },
+        "dual_memory_otm_anchored": {
+          "params_total": 130721712,
+          "params_non_emb": 92088240,
+          "ms_per_step": 206.53,
+          "tok_per_s": 79328.8,
+          "peak_vram_mib": 18325.4
+        }
+      },
+      "8192": {
+        "B": 2,
+        "T": 8192,
+        "transformer_rope": {
+          "params_total": 130666752,
+          "params_non_emb": 92033280,
+          "ms_per_step": 219.28,
+          "tok_per_s": 74717.7,
+          "peak_vram_mib": 18308.8
+        },
+        "gdn_fla_hybrid": {
+          "params_total": 130832400,
+          "params_non_emb": 92198928,
+          "ms_per_step": 170.76,
+          "tok_per_s": 95948.7,
+          "peak_vram_mib": 18172.5
+        },
+        "dual_memory_otm_anchored": {
+          "params_total": 130721712,
+          "params_non_emb": 92088240,
+          "ms_per_step": 218.36,
+          "tok_per_s": 75031.4,
+          "peak_vram_mib": 18335.0
+        }
+      }
+    }
+  }
+}
