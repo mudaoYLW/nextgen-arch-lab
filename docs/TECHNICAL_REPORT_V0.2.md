@@ -1,7 +1,7 @@
 # End-to-End $O(T)$ Bounded Content-Overwrite Episodic Memory with Anchored Multi-Timescale Decay
 
 **Technical Note v0.2.0 — Open Research Log (`nextgen-arch-lab`)**  
-**Date:** 2026-12-27 | **Codebase Commit:** `main` (Phase 6 complete; 63/63 local unit tests passing)  
+**Date:** 2026-12-27 | **Codebase Commit:** `main` (Phase 6 complete; 64/64 local unit tests passing)  
 **Supersedes:** [`TECHNICAL_REPORT_V0.1.md`](TECHNICAL_REPORT_V0.1.md) (preserved unchanged as immutable Phase 5 snapshot)
 
 ---
@@ -24,19 +24,23 @@ In **v0.2.0 (Phase 6)**, we resolve both blockers and document a subtle optimize
 ## 1. Architecture & Operator Upgrades (v0.1 → v0.2)
 
 ### 1.1 Zero-`[T, T]` Flash Sliding-Window Attention (`swa_ops.py`)
-Even layers alternate 1:1 with `CompactEpisodicV3Layer`. Replacing PyTorch masked SDPA with our 3-kernel Triton Flash SWA (`_swa_fwd_kernel`, `_swa_bwd_dq_kernel`, `_swa_bwd_dkv_kernel`; exact causal band $0 \le i - j < W$, FP16/BF16 Tensor Core autocast alignment, zero atomics) removes the last quadratic tensor from the entire model. All SWA-bearing baselines (`transformer_swa`, `gdn_fla_hybrid`, `tri_memory*`, `dual_memory_otm*`) share this exact kernel.
+Even layers alternate 1:1 with `CompactEpisodicV3Layer`. Replacing PyTorch masked SDPA with our 3-kernel Triton Flash SWA (`_swa_fwd_kernel`, `_swa_bwd_dq_kernel`, `_swa_bwd_dkv_kernel`; exact causal band $0 \le i - j < W$, FP16/BF16 Tensor Core autocast alignment, `64×64` tiles on `sm_80+`, zero atomics) removes the last quadratic tensor from the entire model. All SWA-bearing baselines (`transformer_swa`, `gdn_fla_hybrid`, `tri_memory*`, `dual_memory_otm*`) share this exact kernel.
 
 ### 1.2 Anchored Multi-Timescale Chunk Decay (`dual_memory_otm_anchored`)
 Between consecutive chunks of size $C=32$, active episodic slot weights evolve via:
 $$w_s^{(c+1)} = \gamma_h \cdot w_s^{(c)} \cdot \exp\!\left(-\eta_h \sum_{t \in \text{chunk } c} w_t \, \mathrm{ReLU}\!\left(\frac{3(k_t^\top k_s - \tau_h)}{1 - \tau_h}\right)\right)$$
-where $\gamma_h \equiv 1.0$ is **hard-anchored** on the final $\max(1, H // 4)$ heads (25% archival channels with pure content-overwrite & importance eviction over infinite horizons), while the remaining 75% heads learn unconstrained multi-timescale decay $\gamma_h = \sigma(\text{logit}_h) \in (0, 1)$. Backward propagation fuses `dGamma` directly into `_compact_wscan_bwd_kernel` with zero extra matmuls or kernel launches; heavy-eviction CUDA parallel-vs-$O(1)$-streaming error is **`1.91e-6`** across all three OTM variants.
+where $\gamma_h \equiv 1.0$ is **hard-anchored** on the final $\max(1, H // 4)$ heads (25% archival channels with pure content-overwrite & importance eviction over infinite horizons), while the remaining 75% heads learn unconstrained multi-timescale decay $\gamma_h = \sigma(\text{logit}_h) \in (0, 1)$. Backward propagation fuses `dGamma` directly into `_compact_wscan_bwd_kernel` with zero extra matmuls or kernel launches (automatically following `torch.backends.cuda.matmul.allow_tf32` on `sm_80+`); heavy-eviction CUDA parallel-vs-$O(1)$-streaming error is **`1.91e-6`** across all three OTM variants.
 
 ---
 
 ## 2. Verified 3-Seed Results (100% Extracted from Committed JSONs)
 
+*All figures below are generated programmatically from committed raw JSONs via [`scripts/plot_v02_figures.py`](../scripts/plot_v02_figures.py).*
+
 ### 2.1 Whole-Model 18M End-to-End $O(T)$ Scaling (`B·T = 8,192`, `M=256`, Tesla T4 FP16)
 Source: [`results/public_bench/public_phase6_swa_otm_scaling.json`](../results/public_bench/public_phase6_swa_otm_scaling.json).
+
+![Phase 6 End-to-End O(T) Scaling](../assets/fig1_v02_e2e_scaling.png)
 
 | `T` (`B`) | SWA Flash vs Old Masked SDPA *(single layer, `W=64`)* | `transformer_rope` *(18M)* | `gdn_fla_hybrid` *(18M)* | Old $O(T^2)$ `tri_v2_no_scratch` *(18M)* | **`dual_memory_otm_anchored`** *(18M)* |
 |---|---:|---:|---:|---:|---:|
@@ -49,6 +53,8 @@ Source: [`results/public_bench/public_phase6_swa_otm_scaling.json`](../results/p
 
 ### 2.2 Converged WikiText-103 `T=512` (`29.5M` tok, 2400 steps, strict `streaming=True, M=256`, 3 seeds)
 Sources: [`public_wikitext103_v2_converged_3seed.json`](../results/public_bench/public_wikitext103_v2_converged_3seed.json), [`public_wikitext103_otm_t512_3seed.json`](../results/public_bench/public_wikitext103_otm_t512_3seed.json), [`public_wikitext103_p6_decay_t512_3seed.json`](../results/public_bench/public_wikitext103_p6_decay_t512_3seed.json), [`public_wikitext103_p6_fixed_t512_3seed.json`](../results/public_bench/public_wikitext103_p6_fixed_t512_3seed.json).
+
+![Converged WikiText-103 and Passkey Extrapolation](../assets/fig2_v02_wt103_passkey.png)
 
 | Architecture | `Val PPL@512` ↓ | `Val PPL@1024` ↓ | Passkey Seen `512 / 1K / 2K / 4K` | Passkey Unseen `512 / 1K / 2K / 4K` | `T=32K` State VRAM |
 |---|---:|---:|---|---|---:|

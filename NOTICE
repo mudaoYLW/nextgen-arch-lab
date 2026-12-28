@@ -11,7 +11,8 @@ Third-Party Software Attributions & Compatibility Notices
 
 1. spire-mentor (MIT License)
    Copyright (c) 2025-2026 Thomas Friedel
-   https://github.com/mudaoYLW/spire-mentor
+   Upstream: https://github.com/tfriedel/spire-mentor
+   Fork referenced during local STS2 integration: https://github.com/mudaoYLW/spire-mentor
 
    Optional integration code under `src/ruleshift/sts2/` and
    `rust/a10_rs_vec/` interfaces with `spire-mentor`'s optional local

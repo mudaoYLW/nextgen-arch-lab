@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ruleshift-lab"
-version = "0.1.0"
-description = "Fast scientific sandbox (RuleShift-Card) and architecture lab for Few-Shot Rule Induction & Continual Learning without Forgetting"
+version = "0.2.0"
+description = "End-to-end O(T) bounded content-overwrite episodic memory, Triton Flash SWA, and anchored multi-timescale hybrid sequence architectures"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
@@ -13,6 +13,21 @@ dependencies = [
     "numpy>=2.0.0",
     "torch>=2.5.0",
 ]
+
+[project.optional-dependencies]
+bench = [
+    "datasets>=2.18.0",
+    "tiktoken>=0.7.0",
+]
+viz = [
+    "matplotlib>=3.8.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/mudaoYLW/nextgen-arch-lab"
+Repository = "https://github.com/mudaoYLW/nextgen-arch-lab"
+Documentation = "https://github.com/mudaoYLW/nextgen-arch-lab/blob/main/docs/TECHNICAL_REPORT_V0.2.md"
+Issues = "https://github.com/mudaoYLW/nextgen-arch-lab/issues"
 
 [dependency-groups]
 dev = [

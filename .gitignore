@@ -7,17 +7,25 @@ __pycache__/
 dist/
 build/
 
-# Experiment outputs & checkpoints
+# Experiment outputs, datasets & checkpoints
 runs/
 checkpoints/
+data/
+wandb/
 *.pt
 *.pth
+*.safetensors
+*.bin
+*.npy
+*.npz
+*.parquet
 *.jsonl
 
-# OS / IDE
+# OS / IDE / Linters
 .DS_Store
 .vscode/
 .idea/
+.ruff_cache/
 
 # Compiled native extensions & Rust build artifacts
 *.so
