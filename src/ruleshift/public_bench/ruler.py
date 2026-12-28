@@ -383,6 +383,13 @@ def evaluate_streaming_ppl_multi_length(
     C = int(chunk_size if chunk_size is not None else getattr(model.cfg, "chunk_size", 32))
     out: dict[str, dict[str, float]] = {}
 
+    high_vram_cuda = (
+        device.type == "cuda"
+        and torch.cuda.is_available()
+        and torch.cuda.get_device_properties(device).total_memory >= 30 * (1024**3)
+    )
+    raw_final_norm = getattr(model.final_norm, "_orig_mod", model.final_norm)
+
     try:
         for L in lengths:
             if yarn_orig_max_len is not None and hasattr(model, "set_rope_yarn_scale"):
@@ -391,11 +398,14 @@ def evaluate_streaming_ppl_multi_length(
             n_seqs = int(n_seqs_by_len.get(L, default_n)) if n_seqs_by_len else default_n
             max_avail = (len(val_tokens) - 1) // L
             n_seqs = max(1, min(n_seqs, max_avail))
-            bs = min(4 if L <= 4096 else (2 if L <= 8192 else 1), n_seqs)
+            if high_vram_cuda:
+                bs = min(8 if L <= 4096 else (4 if L <= 8192 else 2), n_seqs)
+            else:
+                bs = min(4 if L <= 4096 else (2 if L <= 8192 else 1), n_seqs)
 
-            total_nll = 0.0
+            total_nll_t = torch.zeros((), device=device, dtype=torch.float64)
             total_tok = 0
-            half_nll = 0.0
+            half_nll_t = torch.zeros((), device=device, dtype=torch.float64)
             half_tok = 0
             half_cut = L // 2
 
@@ -442,21 +452,23 @@ def evaluate_streaming_ppl_multi_length(
                         x = model.tok_emb(inp[:, start:end])
                         for li, blk in enumerate(raw_blocks):
                             x, states[li] = blk.forward_streaming_chunk(x, states[li])
-                        logits = model.lm_head(model.final_norm(x)).float()
+                        logits = model.lm_head(raw_final_norm(x)).float()
                         loss_tok = F.cross_entropy(
                             logits.reshape(-1, logits.shape[-1]),
                             tgt[:, start:end].reshape(-1),
                             reduction="none",
                         ).view(B, end - start)
-                        total_nll += float(loss_tok.sum().item())
+                        total_nll_t = total_nll_t + loss_tok.sum(dtype=torch.float64)
                         total_tok += int(loss_tok.numel())
                         if end > half_cut:
                             s0 = max(0, half_cut - start)
                             sl = loss_tok[:, s0:]
-                            half_nll += float(sl.sum().item())
+                            half_nll_t = half_nll_t + sl.sum(dtype=torch.float64)
                             half_tok += int(sl.numel())
                 idx += b_cur
 
+            total_nll = float(total_nll_t.item())
+            half_nll = float(half_nll_t.item())
             out[str(L)] = {
                 "n_seqs": n_seqs,
                 "ppl_all": round(float(math.exp(min(20.0, total_nll / max(1, total_tok)))), 4),
@@ -482,19 +494,29 @@ def evaluate_ruler_suite(
     amp_dtype: torch.dtype = torch.bfloat16,
     yarn_orig_max_len: int | None = None,
 ) -> dict[str, dict[str, dict[str, float]]]:
-    """Evaluate all RULER tasks across `lengths` via strict chunk-streaming (`return_last_n=answer_len`).
+    """Evaluate all RULER tasks across `lengths` via true autoregressive chunk-streaming greedy decode.
 
     Deterministic `eval_seed` guarantees every architecture is tested on identical RULER instances.
+    Using true multi-step autoregressive decoding (feeding each predicted answer token back into the
+    live streaming state) ensures `mv_niah` `stale_err` is never masked by teacher forcing.
     """
     model.eval()
     amp_on = (device.type == "cuda") and (amp_dtype != torch.float32)
+    high_vram_cuda = (
+        device.type == "cuda"
+        and torch.cuda.is_available()
+        and torch.cuda.get_device_properties(device).total_memory >= 30 * (1024**3)
+    )
     results: dict[str, dict[str, dict[str, float]]] = {}
 
     try:
         for L in lengths:
             if yarn_orig_max_len is not None and hasattr(model, "set_rope_yarn_scale"):
                 model.set_rope_yarn_scale(max(1.0, float(L) / float(yarn_orig_max_len)), orig_max_len=yarn_orig_max_len)
-            bs = 8 if L <= 2048 else (4 if L <= 4096 else (2 if L <= 8192 else 1))
+            if high_vram_cuda:
+                bs = 8 if L <= 8192 else 4
+            else:
+                bs = 8 if L <= 2048 else (4 if L <= 4096 else (2 if L <= 8192 else 1))
             n_eval = n_samples_per_task if L <= 8192 else min(n_samples_per_task, 16)
             len_res: dict[str, dict[str, float]] = {}
 
@@ -504,6 +526,7 @@ def evaluate_ruler_suite(
                 tok_hits = 0
                 tok_total = 0
                 stale_hits = 0
+                stale_tok1_hits = 0
                 done = 0
 
                 while done < n_eval:
@@ -512,8 +535,14 @@ def evaluate_ruler_suite(
                         task, val_tokens, pools, batch_size=b_cur, seq_len=L, rng=rng, split="eval", device=device
                     )
                     with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
-                        tail_logits = model.forward_streaming(batch.inputs, return_last_n=batch.answer_len)
-                    preds = tail_logits.argmax(dim=-1)  # [B, answer_len]
+                        if hasattr(model, "generate_streaming_greedy"):
+                            prompt_len = L - (batch.answer_len - 1)
+                            preds = model.generate_streaming_greedy(
+                                batch.inputs[:, :prompt_len], max_new_tokens=batch.answer_len
+                            )
+                        else:
+                            tail_logits = model.forward_streaming(batch.inputs, return_last_n=batch.answer_len)
+                            preds = tail_logits.argmax(dim=-1)  # [B, answer_len]
                     gold = batch.targets[:, -batch.answer_len :]
                     eq = preds == gold
                     exact_hits += int(eq.all(dim=-1).sum().item())
@@ -521,6 +550,7 @@ def evaluate_ruler_suite(
                     tok_total += int(eq.numel())
                     if batch.stale_targets is not None:
                         stale_hits += int((preds == batch.stale_targets).all(dim=-1).sum().item())
+                        stale_tok1_hits += int((preds[:, 0] == batch.stale_targets[:, 0]).sum().item())
                     done += b_cur
 
                 entry: dict[str, float] = {
@@ -530,6 +560,7 @@ def evaluate_ruler_suite(
                 }
                 if task == "mv_niah":
                     entry["stale_err"] = round(stale_hits / max(1, done), 4)
+                    entry["stale_err_tok1"] = round(stale_tok1_hits / max(1, done), 4)
                 len_res[task] = entry
 
             len_res["macro_avg_exact"] = {

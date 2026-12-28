@@ -1033,44 +1033,45 @@ class CompactEpisodicV3Layer(nn.Module):
         q_f, k_f, v_f, g, w = self._project(u_chunk)
         w_c = torch.where(w > self.epi_write_thresh, w, torch.zeros_like(w)) if self.epi_write_thresh > 0.0 else w
 
-        epi_beta, eta_ow, tau_ow, epi_ridge, chunk_decay = self._epi_hyperparams()
-        if state.step_count == 0:
-            y_epi = torch.zeros((B, H, C_act, d), dtype=torch.float32, device=u_chunk.device)
-            w_sum = torch.zeros((B, H, C_act, 1), dtype=torch.float32, device=u_chunk.device)
-            w_dec = state.bank_w
-        else:
-            sim = torch.matmul(q_f, state.bank_k.transpose(-1, -2))
-            kern = torch.exp((epi_beta * (sim - 1.0)).clamp(min=-30.0, max=0.0))
-            att_w = kern * state.bank_w[:, :, None, :]
-            w_sum = att_w.sum(dim=-1, keepdim=True)
-            y_epi = torch.matmul(att_w, state.bank_v) / (w_sum + 1e-6)
+        with torch.amp.autocast(device_type=u_chunk.device.type, enabled=False):
+            epi_beta, eta_ow, tau_ow, epi_ridge, chunk_decay = self._epi_hyperparams()
+            if state.step_count == 0:
+                y_epi = torch.zeros((B, H, C_act, d), dtype=torch.float32, device=u_chunk.device)
+                w_sum = torch.zeros((B, H, C_act, 1), dtype=torch.float32, device=u_chunk.device)
+                w_dec = state.bank_w
+            else:
+                sim = torch.matmul(q_f, state.bank_k.transpose(-1, -2))
+                kern = torch.exp((epi_beta * (sim - 1.0)).clamp(min=-30.0, max=0.0))
+                att_w = kern * state.bank_w[:, :, None, :]
+                w_sum = att_w.sum(dim=-1, keepdim=True)
+                y_epi = torch.matmul(att_w, state.bank_v) / (w_sum + 1e-6)
 
-            ow_scale = 3.0 / (1.0 - tau_ow).clamp_min(0.05)
-            s_ow = F.relu((torch.matmul(k_f, state.bank_k.transpose(-1, -2)) - tau_ow) * ow_scale)
-            haz_sum = (eta_ow * w_c[:, :, :, None] * s_ow).sum(dim=2)
-            haz_sum = torch.where(state.bank_w > 0.0, haz_sum, torch.zeros_like(haz_sum))
-            w_dec = state.bank_w * torch.exp(-haz_sum.clamp(max=20.0))
-            if chunk_decay is not None:
-                gamma_step = chunk_decay.reshape(1, H, 1) ** (float(C_act) / float(self.chunk_size))
-                w_dec = w_dec * gamma_step
+                ow_scale = 3.0 / (1.0 - tau_ow).clamp_min(0.05)
+                s_ow = F.relu((torch.matmul(k_f, state.bank_k.transpose(-1, -2)) - tau_ow) * ow_scale)
+                haz_sum = (eta_ow * w_c[:, :, :, None] * s_ow).sum(dim=2)
+                haz_sum = torch.where(state.bank_w > 0.0, haz_sum, torch.zeros_like(haz_sum))
+                w_dec = state.bank_w * torch.exp(-haz_sum.clamp(max=20.0))
+                if chunk_decay is not None:
+                    gamma_step = chunk_decay.reshape(1, H, 1) ** (float(C_act) / float(self.chunk_size))
+                    w_dec = w_dec * gamma_step
 
-        # Exact Top-M merge matching `fused_compact_episodic_memory`
-        cand_w = torch.cat([w_dec, w_c], dim=-1)               # [B, H, M + C_act]
-        cand_k = torch.cat([state.bank_k, k_f], dim=2)         # [B, H, M + C_act, d]
-        cand_v = torch.cat([state.bank_v, v_f], dim=2)
-        score = torch.where(cand_w > 0.0, cand_w, torch.full_like(cand_w, -1.0))
-        _, top_src = torch.topk(score, k=M_epi, dim=-1, largest=True, sorted=True)
-        top_src_d = top_src.unsqueeze(-1).expand(-1, -1, -1, d)
-        next_w = torch.gather(cand_w, -1, top_src)
-        keep = next_w > 0.0
-        keep_d = keep.unsqueeze(-1)
-        new_bank_w = torch.where(keep, next_w, torch.zeros_like(next_w))
-        new_bank_k = torch.where(keep_d, torch.gather(cand_k, 2, top_src_d), torch.zeros_like(state.bank_k))
-        new_bank_v = torch.where(keep_d, torch.gather(cand_v, 2, top_src_d), torch.zeros_like(state.bank_v))
+            # Exact Top-M merge matching `fused_compact_episodic_memory`
+            cand_w = torch.cat([w_dec, w_c], dim=-1)               # [B, H, M + C_act]
+            cand_k = torch.cat([state.bank_k, k_f], dim=2)         # [B, H, M + C_act, d]
+            cand_v = torch.cat([state.bank_v, v_f], dim=2)
+            score = torch.where(cand_w > 0.0, cand_w, torch.full_like(cand_w, -1.0))
+            _, top_src = torch.topk(score, k=M_epi, dim=-1, largest=True, sorted=True)
+            top_src_d = top_src.unsqueeze(-1).expand(-1, -1, -1, d)
+            next_w = torch.gather(cand_w, -1, top_src)
+            keep = next_w > 0.0
+            keep_d = keep.unsqueeze(-1)
+            new_bank_w = torch.where(keep, next_w, torch.zeros_like(next_w))
+            new_bank_k = torch.where(keep_d, torch.gather(cand_k, 2, top_src_d), torch.zeros_like(state.bank_k))
+            new_bank_v = torch.where(keep_d, torch.gather(cand_v, 2, top_src_d), torch.zeros_like(state.bank_v))
 
-        new_st = TriMemoryState(state.M, new_bank_k, new_bank_v, new_bank_w, state.step_count + C_act)
-        alpha = w_sum / (epi_ridge + w_sum)
-        y = (alpha * y_epi).to(u_chunk.dtype).transpose(1, 2).reshape(B, C_act, D)
+            new_st = TriMemoryState(state.M, new_bank_k, new_bank_v, new_bank_w, state.step_count + C_act)
+            alpha = w_sum / (epi_ridge + w_sum)
+            y = (alpha * y_epi).to(u_chunk.dtype).transpose(1, 2).reshape(B, C_act, D)
         return self.o_proj(y * torch.sigmoid(g)), new_st
 
 
@@ -1416,6 +1417,7 @@ class PublicSequenceLM(nn.Module):
         kv_dtype = torch.get_autocast_dtype(dev.type) if torch.is_autocast_enabled(dev.type) else dtype
         keep_n: int | None = 1 if return_last_only else (int(return_last_n) if return_last_n is not None else None)
         raw_blocks = [getattr(blk, "_orig_mod", blk) for blk in self.blocks]
+        raw_final_norm = getattr(self.final_norm, "_orig_mod", self.final_norm)
         uses_fla = any(blk.mixer_type == "gdn_fla" for blk in raw_blocks)
 
         if self.arch == "gdn_fla" and keep_n is None:
@@ -1452,11 +1454,78 @@ class PublicSequenceLM(nn.Module):
                 if end > T - keep_n:
                     tail_h.append(x)
             else:
-                logits_chunks.append(self.lm_head(self.final_norm(x)))
+                logits_chunks.append(self.lm_head(raw_final_norm(x)))
         if keep_n is not None:
             h_cat = torch.cat(tail_h, dim=1)[:, -keep_n:, :]
-            return self.lm_head(self.final_norm(h_cat))
+            return self.lm_head(raw_final_norm(h_cat))
         return torch.cat(logits_chunks, dim=1)
+
+    @torch.no_grad()
+    def generate_streaming_greedy(
+        self,
+        prompt_tokens: torch.Tensor,
+        max_new_tokens: int,
+        *,
+        chunk_size: int | None = None,
+    ) -> torch.Tensor:
+        """True autoregressive greedy decoding using strict chunk-streaming state / StaticKVCache.
+
+        Unlike teacher-forced `forward_streaming(..., return_last_n=k)`, each generated token after the
+        first is fed back into the model's live streaming state, preventing teacher-forcing from masking
+        stale-value errors on multi-token answers (e.g., RULER `mv_niah`).
+        """
+        if max_new_tokens <= 0:
+            return prompt_tokens[:, :0]
+        B, T_prompt = prompt_tokens.shape
+        T_total = T_prompt + max_new_tokens - 1
+        C = self.cfg.chunk_size if chunk_size is None else int(chunk_size)
+        dev = prompt_tokens.device
+        dtype = self.tok_emb.weight.dtype
+        kv_dtype = torch.get_autocast_dtype(dev.type) if torch.is_autocast_enabled(dev.type) else dtype
+        raw_blocks = [getattr(blk, "_orig_mod", blk) for blk in self.blocks]
+        raw_final_norm = getattr(self.final_norm, "_orig_mod", self.final_norm)
+        uses_fla = any(blk.mixer_type == "gdn_fla" for blk in raw_blocks)
+
+        fla_cache: Any = None
+        if uses_fla:
+            from fla.models.utils import Cache
+
+            fla_cache = Cache()
+
+        states: list[Any] = []
+        head_dim = self.cfg.d_model // self.cfg.n_heads
+        for blk in raw_blocks:
+            if blk.mixer_type == "gdn_fla":
+                states.append(fla_cache)
+            elif blk.mixer_type in ("full_rope", "full_nope"):
+                states.append(
+                    StaticKVCache.allocate(
+                        B, self.cfg.n_heads, T_total, head_dim, device=dev, dtype=kv_dtype
+                    )
+                )
+            else:
+                states.append(blk.init_state(B, dev, dtype))
+
+        x_last: torch.Tensor | None = None
+        for start in range(0, T_prompt, C):
+            end = min(T_prompt, start + C)
+            x = self.tok_emb(prompt_tokens[:, start:end])
+            for li, blk in enumerate(raw_blocks):
+                x, states[li] = blk.forward_streaming_chunk(x, states[li])
+            x_last = x[:, -1:, :]
+
+        assert x_last is not None
+        pred = self.lm_head(raw_final_norm(x_last)).argmax(dim=-1)  # [B, 1]
+        preds: list[torch.Tensor] = [pred]
+
+        for _ in range(max_new_tokens - 1):
+            x = self.tok_emb(pred)
+            for li, blk in enumerate(raw_blocks):
+                x, states[li] = blk.forward_streaming_chunk(x, states[li])
+            pred = self.lm_head(raw_final_norm(x)).argmax(dim=-1)  # [B, 1]
+            preds.append(pred)
+
+        return torch.cat(preds, dim=1)
 
 
 def build_public_model(arch: str, cfg: PublicModelConfig | None = None, *, grad_checkpoint: bool = False, **overrides: Any) -> PublicSequenceLM:

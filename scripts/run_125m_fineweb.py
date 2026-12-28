@@ -162,11 +162,13 @@ def run_ruler_format_sft(
     device: torch.device,
     amp_dtype: torch.dtype,
     lm_mix_weight: float = 0.25,
+    ce_chunk_tokens: int = 8192,
 ) -> dict[str, float]:
     """Short, identical format-alignment SFT at `seq_len` using ONLY `split='train'` templates & entities.
 
     Mixes all 4 RULER tasks (equal weight, supervised on exact 2-token answers) with `lm_mix_weight`
-    standard FineWeb-Edu LM loss to preserve general language modeling quality.
+    standard FineWeb-Edu LM loss to preserve general language modeling quality. Uses zero-copy chunked
+    `lm_head + CE` to avoid allocating `[B, T, V]` logits or copying `logits[~answer_mask]`.
     """
     if steps <= 0:
         return {"sft_steps": 0, "sft_sec": 0.0}
@@ -190,6 +192,7 @@ def run_ruler_format_sft(
     warmup = max(1, steps // 10)
     ema_ans = 0.0
     ema_lm = 0.0
+    weight = model.lm_head.weight
 
     for step in range(steps):
         cur_lr = _cosine_lr(step, steps, lr, lr * 0.1, warmup)
@@ -211,27 +214,75 @@ def run_ruler_format_sft(
                 split="train",
                 device=device,
             )
+            ans_len = rb.answer_len
+            if step == 0 and micro == 0:
+                assert bool(rb.answer_mask[:, -ans_len:].all()) and not bool(rb.answer_mask[:, :-ans_len].any())
+
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
-                logits = model(rb.inputs)
-                ans_loss = F.cross_entropy(logits[rb.answer_mask], rb.targets[rb.answer_mask])
-                lm_mask = ~rb.answer_mask
-                lm_loss = F.cross_entropy(logits[lm_mask], rb.targets[lm_mask])
-                loss = (ans_loss + lm_mix_weight * lm_loss) / float(grad_accum)
+                h = model.forward_features(rb.inputs)  # [B, T, D]
+
+            # Exact zero-copy chunked CE: split tail answer tokens vs prefix LM tokens
+            h_lm = h[:, :-ans_len, :].reshape(-1, h.shape[-1])
+            t_lm = rb.targets[:, :-ans_len].reshape(-1)
+            h_ans = h[:, -ans_len:, :].reshape(-1, h.shape[-1])
+            t_ans = rb.targets[:, -ans_len:].reshape(-1)
+
+            n_lm = int(t_lm.numel())
+            n_ans = int(t_ans.numel())
+            lm_scale = float(lm_mix_weight) / float(n_lm * grad_accum)
+            ans_scale = 1.0 / float(n_ans * grad_accum)
+
+            d_h_lm = torch.empty_like(h_lm)
+            lm_loss_acc = torch.zeros((), device=device, dtype=torch.float32)
+            chunk_sz = ce_chunk_tokens if ce_chunk_tokens > 0 else n_lm
+            for s in range(0, n_lm, chunk_sz):
+                e = min(n_lm, s + chunk_sz)
+                hc = h_lm[s:e].detach().requires_grad_(True)
+                with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
+                    logits_c = F.linear(hc, weight)
+                    sum_ce = F.cross_entropy(logits_c, t_lm[s:e], reduction="sum")
+                    loss_c = sum_ce * lm_scale
+                if scaler.is_enabled():
+                    scaler.scale(loss_c).backward()
+                else:
+                    loss_c.backward()
+                d_h_lm[s:e] = hc.grad
+                lm_loss_acc = lm_loss_acc + (sum_ce.detach().float() / float(n_lm * grad_accum))
+
+            hc_ans = h_ans.detach().requires_grad_(True)
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
+                logits_ans = F.linear(hc_ans, weight)
+                sum_ans = F.cross_entropy(logits_ans, t_ans, reduction="sum")
+                loss_ans = sum_ans * ans_scale
             if scaler.is_enabled():
-                scaler.scale(loss).backward()
+                scaler.scale(loss_ans).backward()
             else:
-                loss.backward()
-            step_ans_t = step_ans_t + ans_loss.detach().float() / float(grad_accum)
-            step_lm_t = step_lm_t + lm_loss.detach().float() / float(grad_accum)
+                loss_ans.backward()
+            d_h_ans = hc_ans.grad
+
+            d_h = torch.cat(
+                [
+                    d_h_lm.view(h.shape[0], h.shape[1] - ans_len, h.shape[2]),
+                    d_h_ans.view(h.shape[0], ans_len, h.shape[2]),
+                ],
+                dim=1,
+            )
+            h.backward(d_h)
+
+            step_ans_t = step_ans_t + (sum_ans.detach().float() / float(n_ans * grad_accum))
+            step_lm_t = step_lm_t + lm_loss_acc
 
         if scaler.is_enabled():
             scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             scaler.step(opt)
             scaler.update()
         else:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            if bool(torch.isfinite(total_norm).item()):
+                opt.step()
+            else:
+                print(f"    [RULER SFT WARN] step={step+1} non-finite grad_norm={total_norm}; skipping step", flush=True)
 
         step_ans = float(step_ans_t.item())
         step_lm = float(step_lm_t.item())
@@ -244,6 +295,8 @@ def run_ruler_format_sft(
                 flush=True,
             )
 
+    opt.zero_grad(set_to_none=True)
+    del opt
     dt = time.perf_counter() - t0
     return {
         "sft_steps": steps,
@@ -399,6 +452,7 @@ def train_and_eval_arm(
         history = list(ck.get("history", []))
         train_loss_ema = float(ck.get("train_loss_ema", 0.0))
         peak_vram_mib = float(ck.get("peak_vram_mib", 0.0))
+        del ck
     elif latest_ckpt.exists():
         print(f"  [{arch} s={seed}] Resuming from {latest_ckpt}", flush=True)
         ck = torch.load(latest_ckpt, map_location=device, weights_only=False)
@@ -410,16 +464,23 @@ def train_and_eval_arm(
         history = list(ck.get("history", []))
         train_loss_ema = float(ck.get("train_loss_ema", 0.0))
         peak_vram_mib = float(ck.get("peak_vram_mib", 0.0))
+        del ck
         print(
             f"    resumed at step={start_step}/{total_steps}, tokens={tokens_seen/1e6:.1f}M, "
             f"wall={train_wall_clock_s/60:.1f}m",
             flush=True,
         )
 
+    def _unwrap_compiled(m: torch.nn.Module) -> None:
+        for bi in range(len(m.blocks)):
+            m.blocks[bi] = getattr(m.blocks[bi], "_orig_mod", m.blocks[bi])
+        m.final_norm = getattr(m.final_norm, "_orig_mod", m.final_norm)
+
     # Apply strictly identical `torch.compile` on blocks + final_norm + chunked CE across ALL 3 arms!
     compile_active = bool(use_compile and device.type == "cuda")
     ce_fn = _ce_chunk_raw
     if compile_active and start_step < total_steps:
+        torch._dynamo.reset()
         print(f"  [{arch}] Compiling blocks + final_norm + chunked CE (ct={ce_chunk_tokens})...", flush=True)
         for i in range(len(model.blocks)):
             model.blocks[i] = torch.compile(model.blocks[i])
@@ -510,12 +571,18 @@ def train_and_eval_arm(
 
         if scaler.is_enabled():
             scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             scaler.step(opt)
             scaler.update()
         else:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            if bool(torch.isfinite(total_norm).item()):
+                opt.step()
+            else:
+                print(
+                    f"  [{arch} WARN] step={step+1} non-finite grad_norm={total_norm}; skipping optimizer step",
+                    flush=True,
+                )
 
         if device.type == "cuda":
             torch.cuda.synchronize()
@@ -525,7 +592,8 @@ def train_and_eval_arm(
         train_wall_clock_s += time.perf_counter() - t_step0
         tokens_seen += tokens_per_step
         step_loss = float(step_loss_t.item())
-        train_loss_ema = step_loss if step == 0 else (0.95 * train_loss_ema + 0.05 * step_loss)
+        if math.isfinite(step_loss):
+            train_loss_ema = step_loss if step == 0 else (0.95 * train_loss_ema + 0.05 * step_loss)
 
         is_last = (step + 1) == total_steps
         do_eval = ((step + 1) % eval_every == 0) or is_last or (step == 0 and total_steps >= 20)
@@ -577,14 +645,22 @@ def train_and_eval_arm(
                 "peak_vram_mib": peak_vram_mib,
                 "history": history,
                 "model": _clean_state_dict(model),
-                "opt": opt.state_dict(),
             }
-            _save_atomic(ck_payload, latest_ckpt)
             if is_last:
-                _save_atomic(
-                    {k: v for k, v in ck_payload.items() if k != "opt"},
-                    pretrain_final_ckpt,
-                )
+                _save_atomic(ck_payload, pretrain_final_ckpt)
+            else:
+                ck_payload["opt"] = opt.state_dict()
+                _save_atomic(ck_payload, latest_ckpt)
+            ck_payload = None
+
+    # Release pretraining optimizer/grads and unwrap compiled wrappers before eval & SFT to avoid Dynamo cache pollution.
+    opt.zero_grad(set_to_none=True)
+    del opt
+    _unwrap_compiled(model)
+    gc.collect()
+    torch._dynamo.reset()
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
 
     # 1. Full Multi-Length Pretrain Streaming PPL (Native + YaRN for full_rope)
     pretrain_decay = _extract_chunk_decay(model)
@@ -595,14 +671,19 @@ def train_and_eval_arm(
     print(f"    Native PPL: {json.dumps(ppl_native)}", flush=True)
     ppl_yarn: dict | None = None
     if arch == "transformer_rope":
-        ppl_yarn = evaluate_streaming_ppl_multi_length(
-            model,
-            val_tokens,
-            lengths=eval_lengths,
-            device=device,
-            amp_dtype=amp_dtype,
-            yarn_orig_max_len=seq_len,
-        )
+        yarn_extra_lens = tuple(L for L in eval_lengths if L > seq_len)
+        ppl_yarn = {str(L): dict(ppl_native[str(L)]) for L in eval_lengths if L <= seq_len}
+        if yarn_extra_lens:
+            ppl_yarn.update(
+                evaluate_streaming_ppl_multi_length(
+                    model,
+                    val_tokens,
+                    lengths=yarn_extra_lens,
+                    device=device,
+                    amp_dtype=amp_dtype,
+                    yarn_orig_max_len=seq_len,
+                )
+            )
         print(f"    YaRN   PPL: {json.dumps(ppl_yarn)}", flush=True)
 
     # 2. Optional 32K Streaming Memory & Speed Profile
@@ -620,27 +701,46 @@ def train_and_eval_arm(
         print(f"    Profile: {json.dumps(mem_profile)}", flush=True)
 
     # 3. Short Identical RULER Format SFT + Held-Out RULER Long-Context Suite (2K..16K)
-    sft_micro = min(batch_size, 8)
-    sft_ga = max(1, (batch_size * grad_accum) // max(1, sft_micro) // 4)
-    sft_info = run_ruler_format_sft(
-        model,
-        train_tokens,
-        pools,
-        steps=ruler_sft_steps,
-        batch_size=sft_micro,
-        grad_accum=sft_ga,
-        seq_len=seq_len,
-        lr=ruler_sft_lr,
-        seed=seed,
-        device=device,
-        amp_dtype=amp_dtype,
-    )
-    post_sft_decay = _extract_chunk_decay(model)
-    if ruler_sft_steps > 0:
-        _save_atomic(
-            {"arch": arch, "seed": seed, "model": _clean_state_dict(model), "sft_info": sft_info},
-            post_sft_ckpt,
+    if ruler_sft_steps > 0 and post_sft_ckpt.exists():
+        print(f"  [{arch} s={seed}] Loading completed post-SFT checkpoint {post_sft_ckpt}", flush=True)
+        ck_sft = torch.load(post_sft_ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(ck_sft["model"])
+        sft_info = dict(ck_sft.get("sft_info", {"sft_steps": ruler_sft_steps, "resumed": True}))
+        del ck_sft
+    else:
+        sft_micro = min(batch_size, 8)
+        sft_ga = max(1, (batch_size * grad_accum) // max(1, sft_micro) // 4)
+        if compile_active and ruler_sft_steps > 0:
+            torch._dynamo.reset()
+            for i in range(len(model.blocks)):
+                model.blocks[i] = torch.compile(model.blocks[i])
+            model.final_norm = torch.compile(model.final_norm)
+        sft_info = run_ruler_format_sft(
+            model,
+            train_tokens,
+            pools,
+            steps=ruler_sft_steps,
+            batch_size=sft_micro,
+            grad_accum=sft_ga,
+            seq_len=seq_len,
+            lr=ruler_sft_lr,
+            seed=seed,
+            device=device,
+            amp_dtype=amp_dtype,
+            ce_chunk_tokens=ce_chunk_tokens,
         )
+        _unwrap_compiled(model)
+        gc.collect()
+        torch._dynamo.reset()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        if ruler_sft_steps > 0:
+            _save_atomic(
+                {"arch": arch, "seed": seed, "model": _clean_state_dict(model), "sft_info": sft_info},
+                post_sft_ckpt,
+            )
+
+    post_sft_decay = _extract_chunk_decay(model)
     post_sft_ppl_2k = evaluate_streaming_ppl_multi_length(
         model, val_tokens, lengths=(seq_len,), n_seqs_by_len={seq_len: 16}, device=device, amp_dtype=amp_dtype
     )
@@ -662,16 +762,21 @@ def train_and_eval_arm(
 
     ruler_yarn: dict | None = None
     if arch == "transformer_rope":
-        ruler_yarn = evaluate_ruler_suite(
-            model,
-            val_tokens,
-            pools,
-            lengths=ruler_lengths,
-            n_samples_per_task=ruler_samples,
-            device=device,
-            amp_dtype=amp_dtype,
-            yarn_orig_max_len=seq_len,
-        )
+        yarn_ruler_lens = tuple(L for L in ruler_lengths if L > seq_len)
+        ruler_yarn = {str(L): dict(ruler_native[str(L)]) for L in ruler_lengths if L <= seq_len}
+        if yarn_ruler_lens:
+            ruler_yarn.update(
+                evaluate_ruler_suite(
+                    model,
+                    val_tokens,
+                    pools,
+                    lengths=yarn_ruler_lens,
+                    n_samples_per_task=ruler_samples,
+                    device=device,
+                    amp_dtype=amp_dtype,
+                    yarn_orig_max_len=seq_len,
+                )
+            )
         print(
             f"    RULER YaRN  : {json.dumps({k: v['macro_avg_exact']['exact_match'] for k, v in ruler_yarn.items()})}",
             flush=True,
@@ -719,8 +824,9 @@ def train_and_eval_arm(
         "iso_state_sweep": iso_state_sweep,
     }
     _write_json_atomic(result, arm_result_path)
-    del model, opt
+    del model
     gc.collect()
+    torch._dynamo.reset()
     if device.type == "cuda":
         torch.cuda.empty_cache()
     return result
