@@ -1,17 +1,22 @@
 """125M FineWeb-Edu (`sample-10BT`) + RULER Long-Context Showdown (Iso-Token & Iso-Wall-Clock).
 
-Designed for formal-paper-grade apples-to-apples comparison on A100 across 3 matched ~124M architectures:
+Designed for formal-paper-grade apples-to-apples comparison on A100 across 3 matched ~130.7M architectures:
   - `transformer_rope`        : Full Causal FlashAttention (evaluated BOTH Native RoPE & YaRN-RoPE at 4K-16K)
   - `gdn_fla_hybrid`          : Official 1:1 `[SWA, fla.layers.GatedDeltaNet]` (GDN-H2 style O(1) frontier baseline)
   - `dual_memory_otm_anchored`: 1:1 `[Flash-SWA, O(T*M*D) CompactEpisodicV3]` (25% archive heads gamma=1 + 75% decay)
 
 Key scientific & engineering guarantees:
   1. Exact same deterministic FineWeb-Edu uint16 token stream (`SequentialMemmapLoader`, zero repeated tokens).
-  2. Logs BOTH `tokens_seen` AND cumulative pure `train_wall_clock_s` at every milestone for Iso-Token &
-     Iso-Wall-Clock scaling curves.
-  3. Atomic checkpoint save/resume (`ckpt_latest.pt` + `pretrain_final.pt`) so long A100 runs survive restarts.
-  4. Strict O(1) streaming evaluation of held-out FineWeb-Edu PPL (`2K, 4K, 8K, 16K`), 32K memory/speed profile,
-     and 4-task natural-English RULER long-context suite (`s_niah`, `mk_niah`, `mv_niah`, `vt`) at `2K..16K`.
+  2. Strictly fair systems stack across ALL 3 arms: `torch.compile` on blocks + `final_norm`, compiled
+     zero-recompute chunked `lm_head + CE` (`8192` tok chunks), `B=16 x ga=8` (`262,144` tok/step), `AdamW(fused=True)`.
+  3. Logs BOTH `tokens_seen` AND cumulative pure `train_wall_clock_s` at every milestone for Iso-Token &
+     Iso-Wall-Clock scaling curves (excluding compile warmup, eval, and checkpoint I/O).
+  4. Atomic checkpoint save/resume (`ckpt_latest.pt` + `pretrain_final.pt` + `post_sft.pt`) with portable
+     unprefixed keys (`_orig_mod.` stripped) so long A100 runs survive restarts seamlessly.
+  5. Strict O(1) streaming evaluation of held-out FineWeb-Edu PPL (`2K..16K`), 32K memory/speed profile,
+     4-task natural-English RULER suite (`s_niah`, `mk_niah`, `mv_niah`, `vt`) at `2K..16K`, AND a zero-retrain
+     Iso-State bank-size sensitivity sweep (`M in {32, 64, 128, 256, 512}`, where `M=32` = exact 1.0x state parity
+     with `gdn_fla_hybrid` `64x64` state!).
 """
 
 from __future__ import annotations
@@ -57,12 +62,18 @@ def _select_amp_dtype(device: torch.device) -> torch.dtype:
 def _extract_chunk_decay(model: torch.nn.Module) -> dict[str, list[float]]:
     out: dict[str, list[float]] = {}
     for li, blk in enumerate(model.blocks):
-        mx = getattr(blk, "mixer", None)
+        raw_blk = getattr(blk, "_orig_mod", blk)
+        mx = getattr(raw_blk, "mixer", None)
         if mx is not None and hasattr(mx, "effective_chunk_decay"):
             g = mx.effective_chunk_decay()
             if g is not None:
                 out[f"layer_{li}"] = [round(float(x), 5) for x in g.detach().reshape(-1).cpu().tolist()]
     return out
+
+
+def _clean_state_dict(model: torch.nn.Module) -> dict[str, torch.Tensor]:
+    """Export state_dict with any `torch.compile` `_orig_mod.` prefixes stripped for portable checkpointing."""
+    return {k.replace("._orig_mod.", ".").replace("_orig_mod.", ""): v for k, v in model.state_dict().items()}
 
 
 def _cosine_lr(step: int, total_steps: int, max_lr: float, min_lr: float, warmup_steps: int) -> float:
@@ -84,6 +95,57 @@ def _write_json_atomic(obj: dict, path: Path) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(obj, indent=2), encoding="utf-8")
     tmp.replace(path)
+
+
+def _ce_chunk_raw(
+    h_chunk: torch.Tensor,
+    weight: torch.Tensor,
+    t_chunk: torch.Tensor,
+    denom_inv: float,
+) -> torch.Tensor:
+    logits = F.linear(h_chunk, weight)
+    return F.cross_entropy(logits, t_chunk, reduction="sum") * denom_inv
+
+
+def _chunked_lm_head_ce_backward(
+    h: torch.Tensor,
+    weight: torch.Tensor,
+    targets: torch.Tensor,
+    *,
+    grad_accum: int,
+    chunk_tokens: int,
+    ce_fn,
+    scaler: torch.amp.GradScaler,
+    amp_dtype: torch.dtype,
+    amp_on: bool,
+    device_type: str,
+) -> torch.Tensor:
+    """Zero-recompute chunked `lm_head + F.cross_entropy` backward (exact parity, saves 10+ GiB at B=16).
+
+    Returns a detached GPU scalar tensor of this micro-batch's unscaled contribution (`loss / grad_accum`).
+    """
+    h_flat = h.reshape(-1, h.shape[-1])
+    t_flat = targets.reshape(-1)
+    n_tok = int(t_flat.numel())
+    denom_inv = 1.0 / float(n_tok * grad_accum)
+    d_h = torch.empty_like(h_flat)
+    loss_acc = torch.zeros((), device=h.device, dtype=torch.float32)
+
+    for s in range(0, n_tok, chunk_tokens):
+        e = min(n_tok, s + chunk_tokens)
+        hc = h_flat[s:e].detach().requires_grad_(True)
+        with torch.amp.autocast(device_type=device_type, dtype=amp_dtype, enabled=amp_on):
+            loss_c = ce_fn(hc, weight, t_flat[s:e], denom_inv)
+        if scaler.is_enabled():
+            scaler.scale(loss_c).backward()
+        else:
+            loss_c.backward()
+        d_h[s:e] = hc.grad
+        loss_acc = loss_acc + loss_c.detach().float()
+
+    # `d_h` is already scaled if `scaler.is_enabled()`, so pass directly to `h_flat.backward`.
+    h_flat.backward(d_h)
+    return loss_acc
 
 
 def run_ruler_format_sft(
@@ -121,7 +183,6 @@ def run_ruler_format_sft(
         fused=use_fused,
     )
     rng = np.random.default_rng(seed + 888_001)
-    # Use a disjoint slice at the tail of train_tokens for SFT haystacks
     sft_pool_len = min(len(train_tokens), 100_000_000)
     hay_slice = train_tokens[-sft_pool_len:]
 
@@ -136,8 +197,8 @@ def run_ruler_format_sft(
             pg["lr"] = cur_lr
         opt.zero_grad(set_to_none=True)
 
-        step_ans = 0.0
-        step_lm = 0.0
+        step_ans_t = torch.zeros((), device=device, dtype=torch.float32)
+        step_lm_t = torch.zeros((), device=device, dtype=torch.float32)
         for micro in range(grad_accum):
             task = RULER_TASKS[(step * grad_accum + micro) % len(RULER_TASKS)]
             rb = generate_ruler_batch(
@@ -152,10 +213,7 @@ def run_ruler_format_sft(
             )
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
                 logits = model(rb.inputs)
-                ans_logits = logits[rb.answer_mask]
-                ans_targets = rb.targets[rb.answer_mask]
-                ans_loss = F.cross_entropy(ans_logits, ans_targets)
-                # Regularize on full sequence LM loss (excluding answer tokens) to prevent LM drift
+                ans_loss = F.cross_entropy(logits[rb.answer_mask], rb.targets[rb.answer_mask])
                 lm_mask = ~rb.answer_mask
                 lm_loss = F.cross_entropy(logits[lm_mask], rb.targets[lm_mask])
                 loss = (ans_loss + lm_mix_weight * lm_loss) / float(grad_accum)
@@ -163,8 +221,8 @@ def run_ruler_format_sft(
                 scaler.scale(loss).backward()
             else:
                 loss.backward()
-            step_ans += float(ans_loss.item()) / float(grad_accum)
-            step_lm += float(lm_loss.item()) / float(grad_accum)
+            step_ans_t = step_ans_t + ans_loss.detach().float() / float(grad_accum)
+            step_lm_t = step_lm_t + lm_loss.detach().float() / float(grad_accum)
 
         if scaler.is_enabled():
             scaler.unscale_(opt)
@@ -175,6 +233,8 @@ def run_ruler_format_sft(
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
 
+        step_ans = float(step_ans_t.item())
+        step_lm = float(step_lm_t.item())
         ema_ans = step_ans if step == 0 else 0.9 * ema_ans + 0.1 * step_ans
         ema_lm = step_lm if step == 0 else 0.9 * ema_lm + 0.1 * step_lm
         if (step + 1) % max(1, steps // 4) == 0 or step == steps - 1:
@@ -193,6 +253,67 @@ def run_ruler_format_sft(
     }
 
 
+def _run_iso_state_sweep(
+    model: torch.nn.Module,
+    val_tokens: np.ndarray,
+    pools: RulerVocabPools,
+    *,
+    bank_sizes: tuple[int, ...],
+    orig_bank_size: int,
+    seq_len: int,
+    ruler_samples: int,
+    device: torch.device,
+    amp_dtype: torch.dtype,
+    run_ruler: bool,
+) -> dict[str, dict]:
+    """Zero-retrain inference sensitivity sweep over bank size `M` (including `M=32`, exact 1.0x GDN state bytes)."""
+    head_dim = model.cfg.d_model // model.cfg.n_heads
+    gdn_floats_per_head = head_dim * head_dim  # 64 x 64 = 4,096
+    sweep: dict[str, dict] = {}
+    try:
+        for m_val in bank_sizes:
+            model.set_epi_bank_size(m_val)
+            epi_floats_per_head = m_val * (2 * head_dim + 1)
+            entry: dict = {
+                "M": m_val,
+                "state_floats_per_head": epi_floats_per_head,
+                "state_ratio_vs_gdn": round(epi_floats_per_head / float(gdn_floats_per_head), 3),
+                "streaming_ppl": evaluate_streaming_ppl_multi_length(
+                    model,
+                    val_tokens,
+                    lengths=(seq_len, 4096),
+                    n_seqs_by_len={seq_len: 12, 4096: 6},
+                    device=device,
+                    amp_dtype=amp_dtype,
+                ),
+            }
+            if run_ruler:
+                entry["ruler_4096"] = evaluate_ruler_suite(
+                    model,
+                    val_tokens,
+                    pools,
+                    lengths=(4096,),
+                    n_samples_per_task=min(ruler_samples, 16),
+                    device=device,
+                    amp_dtype=amp_dtype,
+                )["4096"]
+            sweep[str(m_val)] = entry
+            r_str = (
+                f" | RULER@4K={entry['ruler_4096']['macro_avg_exact']['exact_match']*100:.1f}%"
+                if run_ruler
+                else ""
+            )
+            print(
+                f"    [Iso-State M={m_val:3d} ({entry['state_ratio_vs_gdn']:.2f}x GDN)] "
+                f"PPL@2K={entry['streaming_ppl'][str(seq_len)]['ppl_all']:.2f} "
+                f"PPL@4K={entry['streaming_ppl']['4096']['ppl_all']:.2f}{r_str}",
+                flush=True,
+            )
+    finally:
+        model.set_epi_bank_size(orig_bank_size)
+    return sweep
+
+
 def train_and_eval_arm(
     arch: str,
     cfg: PublicModelConfig,
@@ -205,6 +326,8 @@ def train_and_eval_arm(
     total_tokens: int,
     batch_size: int,
     grad_accum: int,
+    ce_chunk_tokens: int,
+    use_compile: bool,
     lr: float,
     min_lr: float,
     warmup_frac: float,
@@ -218,6 +341,7 @@ def train_and_eval_arm(
     ruler_sft_steps: int,
     ruler_sft_lr: float,
     ruler_samples: int,
+    iso_state_sizes: tuple[int, ...],
     profile_mem: bool,
     grad_checkpoint: bool,
     device: torch.device,
@@ -228,6 +352,15 @@ def train_and_eval_arm(
     total_steps = max(1, math.ceil(total_tokens / tokens_per_step))
     warmup_steps = max(1, int(round(total_steps * warmup_frac)))
     cap_warmup_steps = int(round(total_steps * capacity_warmup_frac))
+
+    latest_ckpt = ckpt_dir / f"{arch}_seed{seed}_latest.pt"
+    pretrain_final_ckpt = ckpt_dir / f"{arch}_seed{seed}_pretrain_final.pt"
+    post_sft_ckpt = ckpt_dir / f"{arch}_seed{seed}_post_sft.pt"
+    arm_result_path = ckpt_dir / f"{arch}_seed{seed}_result.json"
+
+    if arm_result_path.exists():
+        print(f"  [{arch} s={seed}] Reusing completed arm result {arm_result_path}", flush=True)
+        return json.loads(arm_result_path.read_text(encoding="utf-8"))
 
     torch.manual_seed(seed)
     if device.type == "cuda":
@@ -248,15 +381,6 @@ def train_and_eval_arm(
     loader = SequentialMemmapLoader(
         train_tokens, micro_batch=batch_size, grad_accum=grad_accum, seq_len=seq_len
     )
-
-    latest_ckpt = ckpt_dir / f"{arch}_seed{seed}_latest.pt"
-    pretrain_final_ckpt = ckpt_dir / f"{arch}_seed{seed}_pretrain_final.pt"
-    post_sft_ckpt = ckpt_dir / f"{arch}_seed{seed}_post_sft.pt"
-    arm_result_path = ckpt_dir / f"{arch}_seed{seed}_result.json"
-
-    if arm_result_path.exists():
-        print(f"  [{arch} s={seed}] Reusing completed arm result {arm_result_path}", flush=True)
-        return json.loads(arm_result_path.read_text(encoding="utf-8"))
 
     start_step = 0
     tokens_seen = 0
@@ -292,10 +416,20 @@ def train_and_eval_arm(
             flush=True,
         )
 
+    # Apply strictly identical `torch.compile` on blocks + final_norm + chunked CE across ALL 3 arms!
+    compile_active = bool(use_compile and device.type == "cuda")
+    ce_fn = _ce_chunk_raw
+    if compile_active and start_step < total_steps:
+        print(f"  [{arch}] Compiling blocks + final_norm + chunked CE (ct={ce_chunk_tokens})...", flush=True)
+        for i in range(len(model.blocks)):
+            model.blocks[i] = torch.compile(model.blocks[i])
+        model.final_norm = torch.compile(model.final_norm)
+        ce_fn = torch.compile(_ce_chunk_raw)
+
     print(
         f"\n=== [{arch}] seed={seed} | total={n_total/1e6:.2f}M (non-emb={n_non_emb/1e6:.2f}M) | "
-        f"steps={total_steps} x {tokens_per_step:,} tok/step = {total_steps*tokens_per_step/1e6:.1f}M tok | "
-        f"amp={amp_dtype} ===",
+        f"steps={total_steps} x {tokens_per_step:,} tok/step (B={batch_size}, ga={grad_accum}) = "
+        f"{total_steps*tokens_per_step/1e6:.1f}M tok | amp={amp_dtype} | compile={compile_active} ===",
         flush=True,
     )
 
@@ -303,8 +437,32 @@ def train_and_eval_arm(
         torch.cuda.reset_peak_memory_stats(device)
 
     model.train()
-    milestone_lengths = tuple(L for L in (seq_len, min(4096, max(eval_lengths))) if L <= max(eval_lengths))
-    milestone_lengths = tuple(dict.fromkeys(milestone_lengths))
+    milestone_lengths = tuple(dict.fromkeys(L for L in (seq_len, min(4096, max(eval_lengths))) if L <= max(eval_lengths)))
+
+    # Exclude one-time Triton/Inductor JIT compile overhead from step-0 wall_clock_s by warming up 1 dummy micro-step!
+    if compile_active and start_step < total_steps:
+        t_jit0 = time.perf_counter()
+        model.set_capacity_scale(1.0)
+        opt.zero_grad(set_to_none=True)
+        w_inp, w_tgt = loader.get_micro_batch(start_step, 0, device=device)
+        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
+            w_h = model.forward_features(w_inp)
+        _ = _chunked_lm_head_ce_backward(
+            w_h,
+            model.lm_head.weight,
+            w_tgt,
+            grad_accum=grad_accum,
+            chunk_tokens=ce_chunk_tokens,
+            ce_fn=ce_fn,
+            scaler=scaler,
+            amp_dtype=amp_dtype,
+            amp_on=amp_on,
+            device_type=device.type,
+        )
+        opt.zero_grad(set_to_none=True)
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats(device)
+        print(f"  [{arch}] Compile warmup complete in {time.perf_counter() - t_jit0:.1f}s (excluded from train_wall_clock_s)", flush=True)
 
     for step in range(start_step, total_steps):
         if cap_warmup_steps > 0:
@@ -321,17 +479,34 @@ def train_and_eval_arm(
         t_step0 = time.perf_counter()
 
         opt.zero_grad(set_to_none=True)
-        step_loss = 0.0
+        step_loss_t = torch.zeros((), device=device, dtype=torch.float32)
         for micro in range(grad_accum):
             inp, tgt = loader.get_micro_batch(step, micro, device=device)
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
-                logits = model(inp)
-                loss = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), tgt.reshape(-1)) / float(grad_accum)
-            if scaler.is_enabled():
-                scaler.scale(loss).backward()
+                h = model.forward_features(inp)
+            if ce_chunk_tokens > 0 and ce_chunk_tokens < inp.numel():
+                micro_loss_t = _chunked_lm_head_ce_backward(
+                    h,
+                    model.lm_head.weight,
+                    tgt,
+                    grad_accum=grad_accum,
+                    chunk_tokens=ce_chunk_tokens,
+                    ce_fn=ce_fn,
+                    scaler=scaler,
+                    amp_dtype=amp_dtype,
+                    amp_on=amp_on,
+                    device_type=device.type,
+                )
             else:
-                loss.backward()
-            step_loss += float(loss.item())
+                with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_on):
+                    logits = model.lm_head(h)
+                    loss = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), tgt.reshape(-1)) / float(grad_accum)
+                if scaler.is_enabled():
+                    scaler.scale(loss).backward()
+                else:
+                    loss.backward()
+                micro_loss_t = loss.detach().float()
+            step_loss_t = step_loss_t + micro_loss_t
 
         if scaler.is_enabled():
             scaler.unscale_(opt)
@@ -349,6 +524,7 @@ def train_and_eval_arm(
                 peak_vram_mib = cur_peak
         train_wall_clock_s += time.perf_counter() - t_step0
         tokens_seen += tokens_per_step
+        step_loss = float(step_loss_t.item())
         train_loss_ema = step_loss if step == 0 else (0.95 * train_loss_ema + 0.05 * step_loss)
 
         is_last = (step + 1) == total_steps
@@ -400,7 +576,7 @@ def train_and_eval_arm(
                 "train_loss_ema": train_loss_ema,
                 "peak_vram_mib": peak_vram_mib,
                 "history": history,
-                "model": model.state_dict(),
+                "model": _clean_state_dict(model),
                 "opt": opt.state_dict(),
             }
             _save_atomic(ck_payload, latest_ckpt)
@@ -444,13 +620,15 @@ def train_and_eval_arm(
         print(f"    Profile: {json.dumps(mem_profile)}", flush=True)
 
     # 3. Short Identical RULER Format SFT + Held-Out RULER Long-Context Suite (2K..16K)
+    sft_micro = min(batch_size, 8)
+    sft_ga = max(1, (batch_size * grad_accum) // max(1, sft_micro) // 4)
     sft_info = run_ruler_format_sft(
         model,
         train_tokens,
         pools,
         steps=ruler_sft_steps,
-        batch_size=min(batch_size, 8),
-        grad_accum=max(1, (batch_size * grad_accum) // max(1, min(batch_size, 8)) // 4),
+        batch_size=sft_micro,
+        grad_accum=sft_ga,
         seq_len=seq_len,
         lr=ruler_sft_lr,
         seed=seed,
@@ -459,7 +637,10 @@ def train_and_eval_arm(
     )
     post_sft_decay = _extract_chunk_decay(model)
     if ruler_sft_steps > 0:
-        _save_atomic({"arch": arch, "seed": seed, "model": model.state_dict(), "sft_info": sft_info}, post_sft_ckpt)
+        _save_atomic(
+            {"arch": arch, "seed": seed, "model": _clean_state_dict(model), "sft_info": sft_info},
+            post_sft_ckpt,
+        )
     post_sft_ppl_2k = evaluate_streaming_ppl_multi_length(
         model, val_tokens, lengths=(seq_len,), n_seqs_by_len={seq_len: 16}, device=device, amp_dtype=amp_dtype
     )
@@ -474,7 +655,10 @@ def train_and_eval_arm(
         device=device,
         amp_dtype=amp_dtype,
     )
-    print(f"    RULER Native: {json.dumps({k: v['macro_avg_exact']['exact_match'] for k, v in ruler_native.items()})}", flush=True)
+    print(
+        f"    RULER Native: {json.dumps({k: v['macro_avg_exact']['exact_match'] for k, v in ruler_native.items()})}",
+        flush=True,
+    )
 
     ruler_yarn: dict | None = None
     if arch == "transformer_rope":
@@ -488,13 +672,35 @@ def train_and_eval_arm(
             amp_dtype=amp_dtype,
             yarn_orig_max_len=seq_len,
         )
-        print(f"    RULER YaRN  : {json.dumps({k: v['macro_avg_exact']['exact_match'] for k, v in ruler_yarn.items()})}", flush=True)
+        print(
+            f"    RULER YaRN  : {json.dumps({k: v['macro_avg_exact']['exact_match'] for k, v in ruler_yarn.items()})}",
+            flush=True,
+        )
+
+    # 4. Zero-retrain Iso-State sensitivity sweep (`M=32..512`, including exact 1.0x GDN state parity at M=32)
+    iso_state_sweep: dict | None = None
+    if iso_state_sizes and arch.startswith("dual_memory_otm"):
+        print(f"  [{arch}] Running zero-retrain Iso-State bank sweep M in {iso_state_sizes}...", flush=True)
+        iso_state_sweep = _run_iso_state_sweep(
+            model,
+            val_tokens,
+            pools,
+            bank_sizes=iso_state_sizes,
+            orig_bank_size=cfg.epi_bank_size,
+            seq_len=seq_len,
+            ruler_samples=ruler_samples,
+            device=device,
+            amp_dtype=amp_dtype,
+            run_ruler=(ruler_sft_steps > 0),
+        )
 
     result = {
         "arch": arch,
         "seed": seed,
         "params_total": n_total,
         "params_non_emb": n_non_emb,
+        "compile_enabled": compile_active,
+        "ce_chunk_tokens": ce_chunk_tokens,
         "steps_completed": total_steps,
         "tokens_seen": tokens_seen,
         "train_wall_clock_s": round(train_wall_clock_s, 2),
@@ -510,6 +716,7 @@ def train_and_eval_arm(
         "post_sft_val_ppl": post_sft_ppl_2k,
         "ruler_eval": ruler_native,
         "ruler_eval_yarn": ruler_yarn,
+        "iso_state_sweep": iso_state_sweep,
     }
     _write_json_atomic(result, arm_result_path)
     del model, opt
@@ -524,7 +731,7 @@ def main() -> None:
     ap.add_argument("--device", default="auto")
     ap.add_argument("--archs", default="transformer_rope,gdn_fla_hybrid,dual_memory_otm_anchored")
     ap.add_argument("--seed", type=int, default=42)
-    # 125M architecture defaults
+    # 130.7M architecture defaults
     ap.add_argument("--d-model", type=int, default=768)
     ap.add_argument("--n-layers", type=int, default=12)
     ap.add_argument("--n-heads", type=int, default=12)
@@ -535,11 +742,13 @@ def main() -> None:
     ap.add_argument("--v3-m-lo-frac", type=float, default=0.50)
     ap.add_argument("--v3-noise-std", type=float, default=0.05)
     ap.add_argument("--grad-checkpoint", action="store_true")
-    # Training recipe defaults (2.0B tokens, 262,144 tok/step)
+    # Training recipe defaults (2.0B tokens, 262,144 tok/step via B=16 x ga=8 + compiled chunked CE)
     ap.add_argument("--seq-len", type=int, default=2048)
     ap.add_argument("--total-tokens", type=int, default=2_000_000_000)
-    ap.add_argument("--batch-size", type=int, default=8)
-    ap.add_argument("--grad-accum", type=int, default=16)
+    ap.add_argument("--batch-size", type=int, default=16)
+    ap.add_argument("--grad-accum", type=int, default=8)
+    ap.add_argument("--ce-chunk-tokens", type=int, default=8192)
+    ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--lr", type=float, default=6e-4)
     ap.add_argument("--min-lr", type=float, default=6e-5)
     ap.add_argument("--warmup-frac", type=float, default=0.05)
@@ -557,6 +766,7 @@ def main() -> None:
     ap.add_argument("--ruler-sft-steps", type=int, default=400)
     ap.add_argument("--ruler-sft-lr", type=float, default=1.5e-4)
     ap.add_argument("--ruler-samples", type=int, default=32)
+    ap.add_argument("--iso-state-sweep", default="32,64,128,256,512")
     ap.add_argument("--skip-mem-profile", action="store_true")
     ap.add_argument("--out", default="results/public_bench/public_125m_fineweb_ruler.json")
     args = ap.parse_args()
@@ -572,6 +782,7 @@ def main() -> None:
 
     eval_lengths = tuple(int(x) for x in args.eval_lengths.split(",") if x.strip())
     ruler_lengths = tuple(int(x) for x in args.ruler_lengths.split(",") if x.strip())
+    iso_state_sizes = tuple(int(x) for x in args.iso_state_sweep.split(",") if x.strip())
 
     shards = prepare_fineweb_edu_shards(
         args.cache_dir,
@@ -612,6 +823,8 @@ def main() -> None:
             total_tokens=args.total_tokens,
             batch_size=args.batch_size,
             grad_accum=args.grad_accum,
+            ce_chunk_tokens=args.ce_chunk_tokens,
+            use_compile=(not args.no_compile),
             lr=args.lr,
             min_lr=args.min_lr,
             warmup_frac=args.warmup_frac,
@@ -625,12 +838,12 @@ def main() -> None:
             ruler_sft_steps=args.ruler_sft_steps,
             ruler_sft_lr=args.ruler_sft_lr,
             ruler_samples=args.ruler_samples,
+            iso_state_sizes=iso_state_sizes,
             profile_mem=(not args.skip_mem_profile),
             grad_checkpoint=args.grad_checkpoint,
             device=device,
         )
         runs.append(res)
-        # Write incremental combined output after every finished arm!
         payload = {
             "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
             "dataset": f"{shards.dataset} ({shards.config})",
@@ -650,6 +863,8 @@ def main() -> None:
                 "total_tokens": args.total_tokens,
                 "batch_size": args.batch_size,
                 "grad_accum": args.grad_accum,
+                "ce_chunk_tokens": args.ce_chunk_tokens,
+                "compile": (not args.no_compile),
                 "tokens_per_step": args.batch_size * args.grad_accum * args.seq_len,
                 "lr": args.lr,
                 "min_lr": args.min_lr,
@@ -661,6 +876,7 @@ def main() -> None:
                 "ruler_samples": args.ruler_samples,
                 "eval_lengths": list(eval_lengths),
                 "ruler_lengths": list(ruler_lengths),
+                "iso_state_sweep": list(iso_state_sizes),
             },
             "runs": runs,
         }

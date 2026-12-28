@@ -158,7 +158,8 @@ if HAS_TRITON:
     def _dot_tc(a, b, USE_BF16_TC: tl.constexpr, DOT_PREC: tl.constexpr):
         if USE_BF16_TC:
             return tl.dot(a.to(tl.bfloat16), b.to(tl.bfloat16), out_dtype=tl.float32)
-        return tl.dot(a, b, input_precision=DOT_PREC)
+        else:
+            return tl.dot(a, b, input_precision=DOT_PREC)
 
     @triton.jit
     def _compact_bank_build_fwd_kernel(
@@ -199,7 +200,9 @@ if HAS_TRITON:
 
         for ci in range(0, N_c - 1):
             t_offs = ci * C + offs_c
-            k_c = tl.load(K_ptr + bh * stride_kb + t_offs[:, None] * stride_kt + offs_d[None, :] * stride_kd).to(tl.float32)
+            k_c = tl.load(K_ptr + bh * stride_kb + t_offs[:, None] * stride_kt + offs_d[None, :] * stride_kd)
+            if not USE_BF16_TC:
+                k_c = k_c.to(tl.float32)
             w_c = tl.load(W_ptr + bh * stride_wb + t_offs * stride_wt).to(tl.float32)
             ew_c = eta_h * w_c
 
@@ -229,7 +232,9 @@ if HAS_TRITON:
                             K_ptr + bh * stride_kb + idx_m[:, None] * stride_kt + offs_d[None, :] * stride_kd,
                             mask=mask_m[:, None],
                             other=0.0,
-                        ).to(tl.float32)
+                        )
+                        if not USE_BF16_TC:
+                            k_m = k_m.to(tl.float32)
                         sim = _dot_tc(k_c, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
                         s_ow = tl.maximum((sim - tau_h) * ow_scale, 0.0)
                         haz_m = tl.sum(ew_c[:, None] * s_ow, axis=0)
@@ -247,7 +252,7 @@ if HAS_TRITON:
             tl.store(CandIdx_ptr + base_cand + M + offs_c, t_offs.to(tl.int32))
             tl.debug_barrier()
 
-            # 3. Exact bit-packed uint64 Top-M merge via tl.sort (0.016ms, 100% tie-exact with torch.topk)
+            # 3. Exact bit-packed uint64 Top-M merge via tl.sort (100% tie-exact with torch.topk)
             cw = tl.load(CandW_ptr + base_cand + offs_p, mask=mask_p, other=0.0).to(tl.float32)
             if HAS_NOISE:
                 ns = tl.load(
@@ -255,7 +260,6 @@ if HAS_TRITON:
                     mask=mask_p,
                     other=0.0,
                 ).to(tl.float32)
-                # Clamp positive active scores >= 1e-12 so uint32 bitcast ordering is strictly valid even if ns < 0
                 sc = tl.where(cw > 0.0, tl.maximum(cw + ns, 1e-12), 0.0)
             else:
                 sc = tl.maximum(cw, 0.0)
@@ -301,6 +305,7 @@ if HAS_TRITON:
         Q_ptr, K_ptr, V_ptr, BankIdx_ptr, BankW_ptr, Beta_ptr,
         Y_ptr, Wsum_ptr,
         stride_qb, stride_qt, stride_qd,
+        stride_yb, stride_yt, stride_yd,
         stride_bb, stride_bc, stride_bm,
         stride_sb, stride_st,
         H: tl.constexpr,
@@ -320,7 +325,9 @@ if HAS_TRITON:
 
         offs_i = ci * C + tl.arange(0, C)
         offs_d = tl.arange(0, D)
-        q_i = tl.load(Q_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd).to(tl.float32)
+        q_i = tl.load(Q_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd)
+        if not USE_BF16_TC:
+            q_i = q_i.to(tl.float32)
 
         acc_y = tl.zeros((C, D), dtype=tl.float32)
         acc_ws = tl.zeros((C,), dtype=tl.float32)
@@ -343,12 +350,15 @@ if HAS_TRITON:
                     K_ptr + bh * stride_qb + idx_m[:, None] * stride_qt + offs_d[None, :] * stride_qd,
                     mask=mask_m[:, None],
                     other=0.0,
-                ).to(tl.float32)
+                )
                 v_m = tl.load(
                     V_ptr + bh * stride_qb + idx_m[:, None] * stride_qt + offs_d[None, :] * stride_qd,
                     mask=mask_m[:, None],
                     other=0.0,
-                ).to(tl.float32)
+                )
+                if not USE_BF16_TC:
+                    k_m = k_m.to(tl.float32)
+                    v_m = v_m.to(tl.float32)
                 sim = _dot_tc(q_i, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
                 z = tl.maximum(tl.minimum(beta_h * (sim - 1.0), 0.0), -30.0)
                 att = tl.exp(z) * w_m[None, :]
@@ -356,7 +366,7 @@ if HAS_TRITON:
                 acc_y += _dot_tc(att, v_m, USE_BF16_TC, DOT_PREC)
 
         y_i = acc_y / (acc_ws[:, None] + 1e-6)
-        tl.store(Y_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd, y_i)
+        tl.store(Y_ptr + bh * stride_yb + offs_i[:, None] * stride_yt + offs_d[None, :] * stride_yd, y_i)
         tl.store(Wsum_ptr + bh * stride_sb + offs_i * stride_st, acc_ws)
 
     @triton.jit
@@ -365,6 +375,7 @@ if HAS_TRITON:
         Y_ptr, Wsum_ptr, dY_ptr, dWsum_ptr,
         dQ_ptr, dK_ptr, dV_ptr, dBankW_ptr, dBetaPart_ptr,
         stride_qb, stride_qt, stride_qd,
+        stride_yb, stride_yt, stride_yd,
         stride_bb, stride_bc, stride_bm,
         stride_sb, stride_st,
         H: tl.constexpr,
@@ -375,7 +386,9 @@ if HAS_TRITON:
         BLOCK_M: tl.constexpr,
         DOT_PREC: tl.constexpr,
         USE_BF16_TC: tl.constexpr,
+        SWIZZLE_STRIDE: tl.constexpr,
     ):
+        """Zero-spill single-pass RBF backward with staggered live ranges + prime m-swizzle + relaxed atomics."""
         bh = tl.program_id(0)
         ci = tl.program_id(1)
         if ci == 0:
@@ -385,21 +398,26 @@ if HAS_TRITON:
 
         offs_i = ci * C + tl.arange(0, C)
         offs_d = tl.arange(0, D)
-        q_i = tl.load(Q_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd).to(tl.float32)
-        y_i = tl.load(Y_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd).to(tl.float32)
-        dy_i = tl.load(dY_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd).to(tl.float32)
+        y_i = tl.load(Y_ptr + bh * stride_yb + offs_i[:, None] * stride_yt + offs_d[None, :] * stride_yd).to(tl.float32)
+        dy_i = tl.load(dY_ptr + bh * stride_yb + offs_i[:, None] * stride_yt + offs_d[None, :] * stride_yd).to(tl.float32)
         wsum_i = tl.load(Wsum_ptr + bh * stride_sb + offs_i * stride_st).to(tl.float32)
         dwsum_i = tl.load(dWsum_ptr + bh * stride_sb + offs_i * stride_st).to(tl.float32)
 
         inv_s = 1.0 / (wsum_i + 1e-6)
         dy_scaled = dy_i * inv_s[:, None]
-        D_i = tl.sum(dy_i * y_i, axis=1) * inv_s
-        base_i = dwsum_i - D_i
+        base_i = dwsum_i - tl.sum(dy_i * y_i, axis=1) * inv_s
+
+        q_i = tl.load(Q_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd)
+        if not USE_BF16_TC:
+            q_i = q_i.to(tl.float32)
 
         d_qi = tl.zeros((C, D), dtype=tl.float32)
         d_beta_acc = 0.0
 
-        for m_start in range(0, M, BLOCK_M):
+        n_m: tl.constexpr = (M + BLOCK_M - 1) // BLOCK_M
+        for m_step in range(0, n_m):
+            m_tile = (m_step + ci * SWIZZLE_STRIDE) % n_m
+            m_start = m_tile * BLOCK_M
             offs_m = m_start + tl.arange(0, BLOCK_M)
             mask_m = offs_m < M
             w_m = tl.load(
@@ -413,56 +431,97 @@ if HAS_TRITON:
                     mask=mask_m,
                     other=0,
                 ).to(tl.int32)
+                active_slot = (w_m > 0.0) & mask_m
+
+                # 1. Load k_m -> sim, kern, att
                 k_m = tl.load(
                     K_ptr + bh * stride_qb + idx_m[:, None] * stride_qt + offs_d[None, :] * stride_qd,
                     mask=mask_m[:, None],
                     other=0.0,
-                ).to(tl.float32)
+                )
+                if not USE_BF16_TC:
+                    k_m = k_m.to(tl.float32)
+                sim = _dot_tc(q_i, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
+                raw_z = beta_h * (sim - 1.0)
+                kern = tl.exp(tl.maximum(tl.minimum(raw_z, 0.0), -30.0))
+                att = kern * w_m[None, :]
+
+                # 2. Load v_m -> dA, then v_m dies immediately
                 v_m = tl.load(
                     V_ptr + bh * stride_qb + idx_m[:, None] * stride_qt + offs_d[None, :] * stride_qd,
                     mask=mask_m[:, None],
                     other=0.0,
-                ).to(tl.float32)
-                sim = _dot_tc(q_i, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
-                raw_z = beta_h * (sim - 1.0)
-                z = tl.maximum(tl.minimum(raw_z, 0.0), -30.0)
-                kern = tl.exp(z)
-                att = kern * w_m[None, :]
-
+                )
+                if not USE_BF16_TC:
+                    v_m = v_m.to(tl.float32)
                 dA = _dot_tc(dy_scaled, tl.trans(v_m), USE_BF16_TC, DOT_PREC) + base_i[:, None]
+
+                # 3. Store dBankW & flush dV before computing dK so d_vm/d_km never overlap in registers
                 d_wm = tl.sum(dA * kern, axis=0)
                 tl.store(
                     dBankW_ptr + bh * stride_bb + ci * stride_bc + offs_m * stride_bm,
                     d_wm,
                     mask=mask_m,
                 )
-
-                active = ((raw_z > -30.0) & (raw_z < 0.0)).to(tl.float32)
-                dz = dA * att * active
-                d_qi += beta_h * _dot_tc(dz, k_m, USE_BF16_TC, DOT_PREC)
-                d_beta_acc += tl.sum(dz * (sim - 1.0))
-
-                d_km = beta_h * _dot_tc(tl.trans(dz), q_i, USE_BF16_TC, DOT_PREC)
                 d_vm = _dot_tc(tl.trans(att), dy_scaled, USE_BF16_TC, DOT_PREC)
-                active_slot = (w_m > 0.0) & mask_m
                 tl.atomic_add(
-                    dK_ptr + bh * stride_qb + idx_m[:, None] * stride_qt + offs_d[None, :] * stride_qd,
-                    d_km,
-                    mask=active_slot[:, None],
-                )
-                tl.atomic_add(
-                    dV_ptr + bh * stride_qb + idx_m[:, None] * stride_qt + offs_d[None, :] * stride_qd,
+                    dV_ptr + bh * stride_yb + idx_m[:, None] * stride_yt + offs_d[None, :] * stride_yd,
                     d_vm,
                     mask=active_slot[:, None],
+                    sem="relaxed",
                 )
 
-        tl.store(dQ_ptr + bh * stride_qb + offs_i[:, None] * stride_qt + offs_d[None, :] * stride_qd, d_qi)
+                # 4. Compute dz -> dQ, dBeta, dK
+                dz = dA * att * ((raw_z > -30.0) & (raw_z < 0.0)).to(tl.float32)
+                d_qi += _dot_tc(dz, k_m, USE_BF16_TC, DOT_PREC)
+                d_beta_acc += tl.sum(dz * (sim - 1.0))
+                d_km = beta_h * _dot_tc(tl.trans(dz), q_i, USE_BF16_TC, DOT_PREC)
+                tl.atomic_add(
+                    dK_ptr + bh * stride_yb + idx_m[:, None] * stride_yt + offs_d[None, :] * stride_yd,
+                    d_km,
+                    mask=active_slot[:, None],
+                    sem="relaxed",
+                )
+
+        tl.store(dQ_ptr + bh * stride_yb + offs_i[:, None] * stride_yt + offs_d[None, :] * stride_yd, beta_h * d_qi)
         tl.store(dBetaPart_ptr + bh * N_c + ci, d_beta_acc)
+
+    @triton.jit
+    def _invert_merge_src_kernel(
+        MergeSrc_ptr, InvOld_ptr, InvNew_ptr,
+        stride_ub, stride_uc, stride_um,
+        stride_ib, stride_ic, stride_in,
+        M: tl.constexpr,
+        C: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+    ):
+        bh = tl.program_id(0)
+        ci = tl.program_id(1)
+        for m_start in range(0, M, BLOCK_M):
+            offs_m = m_start + tl.arange(0, BLOCK_M)
+            mask_m = offs_m < M
+            src = tl.load(
+                MergeSrc_ptr + bh * stride_ub + ci * stride_uc + offs_m * stride_um,
+                mask=mask_m,
+                other=-1,
+            ).to(tl.int32)
+            is_old = (src >= 0) & (src < M) & mask_m
+            is_new = (src >= M) & (src < M + C) & mask_m
+            tl.store(
+                InvOld_ptr + bh * stride_ub + ci * stride_uc + tl.where(is_old, src, 0) * stride_um,
+                offs_m.to(tl.int32),
+                mask=is_old,
+            )
+            tl.store(
+                InvNew_ptr + bh * stride_ib + ci * stride_ic + tl.where(is_new, src - M, 0) * stride_in,
+                offs_m.to(tl.int32),
+                mask=is_new,
+            )
 
     @triton.jit
     def _compact_wscan_bwd_kernel(
         dBankW_ptr, BankW_ptr, HazAll_ptr, Gamma_ptr, InvOld_ptr, InvNew_ptr,
-        GwA_ptr, GwB_ptr,
+        GwB_ptr,
         gH_ptr, dWin_ptr, dGammaPart_ptr,
         stride_bb, stride_bc, stride_bm,
         stride_ub, stride_uc, stride_um,
@@ -472,95 +531,83 @@ if HAS_TRITON:
         N_c: tl.constexpr,
         M: tl.constexpr,
         C: tl.constexpr,
-        BLOCK_M: tl.constexpr,
+        M_PAD: tl.constexpr,
     ):
+        """Single-vector register-carry reverse weight scan (M <= 1024; zero loop over M, no GwA buffer)."""
         bh = tl.program_id(0)
         h = bh % H
         gamma_h = tl.load(Gamma_ptr + h).to(tl.float32)
         d_gamma_acc = 0.0
         offs_c = tl.arange(0, C)
+        offs_m = tl.arange(0, M_PAD)
+        mask_m = offs_m < M
         base_g = bh * M
 
-        # Zero initial carry gradient GwA[bh, 0:M]
-        for m_start in range(0, M, BLOCK_M):
-            offs_m = m_start + tl.arange(0, BLOCK_M)
-            mask_m = offs_m < M
-            tl.store(GwA_ptr + base_g + offs_m, tl.zeros((BLOCK_M,), dtype=tl.float32), mask=mask_m)
-        tl.debug_barrier()
+        carry = tl.zeros((M_PAD,), dtype=tl.float32)
 
         for step in range(0, N_c - 1):
             ci = N_c - 2 - step
+            dbw = tl.load(
+                dBankW_ptr + bh * stride_bb + (ci + 1) * stride_bc + offs_m * stride_bm,
+                mask=mask_m,
+                other=0.0,
+            ).to(tl.float32)
+            tl.store(GwB_ptr + base_g + offs_m, carry + dbw, mask=mask_m)
+            tl.debug_barrier()
 
-            # 1. GwB[m] = GwA[m] + dBankW[ci + 1, m]
-            for m_start in range(0, M, BLOCK_M):
-                offs_m = m_start + tl.arange(0, BLOCK_M)
-                mask_m = offs_m < M
-                carry = tl.load(GwA_ptr + base_g + offs_m, mask=mask_m, other=0.0).to(tl.float32)
-                dbw = tl.load(
-                    dBankW_ptr + bh * stride_bb + (ci + 1) * stride_bc + offs_m * stride_bm,
+            dst_c = tl.load(InvNew_ptr + bh * stride_ib + ci * stride_ic + offs_c * stride_in).to(tl.int32)
+            has_c = dst_c >= 0
+            dw_c = tl.load(GwB_ptr + base_g + tl.where(has_c, dst_c, 0), mask=has_c, other=0.0).to(tl.float32)
+            tl.store(dWin_ptr + bh * stride_wb + (ci * C + offs_c) * stride_wt, dw_c)
+
+            if ci > 0:
+                dst_m = tl.load(
+                    InvOld_ptr + bh * stride_ub + ci * stride_uc + offs_m * stride_um,
+                    mask=mask_m,
+                    other=-1,
+                ).to(tl.int32)
+                has_m = (dst_m >= 0) & mask_m
+                gw_dec = tl.load(GwB_ptr + base_g + tl.where(has_m, dst_m, 0), mask=has_m, other=0.0).to(tl.float32)
+                h_m = tl.load(
+                    HazAll_ptr + bh * stride_ub + ci * stride_uc + offs_m * stride_um,
                     mask=mask_m,
                     other=0.0,
                 ).to(tl.float32)
-                tl.store(GwB_ptr + base_g + offs_m, carry + dbw, mask=mask_m)
-            tl.debug_barrier()
-
-            # 2. Gather dWin[ci*C : (ci+1)*C] from GwB via InvNew
-            dst_c = tl.load(InvNew_ptr + bh * stride_ib + ci * stride_ic + offs_c * stride_in).to(tl.int32)
-            has_c = dst_c >= 0
-            safe_c = tl.where(has_c, dst_c, 0)
-            dw_c = tl.load(GwB_ptr + base_g + safe_c, mask=has_c, other=0.0).to(tl.float32)
-            tl.store(dWin_ptr + bh * stride_wb + (ci * C + offs_c) * stride_wt, dw_c)
-
-            # 3. Gather g_w_dec via InvOld and backprop through w_dec = bank_w * gamma_h * exp(-clamp(haz, 20))
-            if ci > 0:
-                for m_start in range(0, M, BLOCK_M):
-                    offs_m = m_start + tl.arange(0, BLOCK_M)
-                    mask_m = offs_m < M
-                    dst_m = tl.load(
-                        InvOld_ptr + bh * stride_ub + ci * stride_uc + offs_m * stride_um,
-                        mask=mask_m,
-                        other=-1,
-                    ).to(tl.int32)
-                    has_m = (dst_m >= 0) & mask_m
-                    safe_m = tl.where(has_m, dst_m, 0)
-                    gw_dec = tl.load(GwB_ptr + base_g + safe_m, mask=has_m, other=0.0).to(tl.float32)
-                    h_m = tl.load(
-                        HazAll_ptr + bh * stride_ub + ci * stride_uc + offs_m * stride_um,
-                        mask=mask_m,
-                        other=0.0,
-                    ).to(tl.float32)
-                    bw_m = tl.load(
-                        BankW_ptr + bh * stride_bb + ci * stride_bc + offs_m * stride_bm,
-                        mask=mask_m,
-                        other=0.0,
-                    ).to(tl.float32)
-                    exp_nh = tl.exp(-tl.minimum(h_m, 20.0))
-                    dec_tot = gamma_h * exp_nh
-                    gh_m = -gw_dec * bw_m * dec_tot * (h_m < 20.0).to(tl.float32)
-                    d_gamma_acc += tl.sum(gw_dec * bw_m * exp_nh)
-                    tl.store(gH_ptr + bh * stride_ub + ci * stride_uc + offs_m * stride_um, gh_m, mask=mask_m)
-                    tl.store(GwA_ptr + base_g + offs_m, gw_dec * dec_tot, mask=mask_m)
+                bw_m = tl.load(
+                    BankW_ptr + bh * stride_bb + ci * stride_bc + offs_m * stride_bm,
+                    mask=mask_m,
+                    other=0.0,
+                ).to(tl.float32)
+                exp_nh = tl.exp(-tl.minimum(h_m, 20.0))
+                dec_tot = gamma_h * exp_nh
+                gh_m = -gw_dec * bw_m * dec_tot * (h_m < 20.0).to(tl.float32)
+                d_gamma_acc += tl.sum(gw_dec * bw_m * exp_nh)
+                tl.store(gH_ptr + bh * stride_ub + ci * stride_uc + offs_m * stride_um, gh_m, mask=mask_m)
+                carry = gw_dec * dec_tot
                 tl.debug_barrier()
 
         tl.store(dGammaPart_ptr + bh, d_gamma_acc)
 
     @triton.jit
     def _compact_ow_bwd_kernel(
-        K_ptr, W_ptr, BankIdx_ptr, BankW_ptr, gH_ptr, Eta_ptr, Tau_ptr,
+        K_ptr, W_ptr, BankIdx_ptr, BankW_ptr, HazAll_ptr, gH_ptr, Eta_ptr, Tau_ptr,
         dKchunk_ptr, dKbank_ptr, dW_ptr, dEtaPart_ptr, dTauPart_ptr,
         stride_kb, stride_kt, stride_kd,
+        stride_dkb, stride_dkt, stride_dkd,
         stride_wb, stride_wt,
         stride_bb, stride_bc, stride_bm,
         stride_gb, stride_gc, stride_gm,
         H: tl.constexpr,
         N_upd: tl.constexpr,
         M: tl.constexpr,
+        M_PAD: tl.constexpr,
         C: tl.constexpr,
         D: tl.constexpr,
         BLOCK_M: tl.constexpr,
         DOT_PREC: tl.constexpr,
         USE_BF16_TC: tl.constexpr,
     ):
+        """Zero-spill overwrite backward with exact HazAll==0 pre-GEMM skip + active-tile skip + row-masked atomics."""
         bh = tl.program_id(0)
         ci = tl.program_id(1)
         if ci == 0:
@@ -573,61 +620,100 @@ if HAS_TRITON:
 
         offs_c = ci * C + tl.arange(0, C)
         offs_d = tl.arange(0, D)
-        k_c = tl.load(K_ptr + bh * stride_kb + offs_c[:, None] * stride_kt + offs_d[None, :] * stride_kd).to(tl.float32)
         w_c = tl.load(W_ptr + bh * stride_wb + offs_c * stride_wt).to(tl.float32)
+
+        # Exact pre-GEMM skip theorem:
+        # Since haz_m = sum_c (eta_h * w_c * max((sim - tau_h) * ow_scale, 0)) with all terms >= 0,
+        # whenever eta_h > 1e-4 and min_c(w_c) > 1e-4, haz_m == 0 => s_ow[:, m] == 0 identically.
+        can_haz_skip = (eta_h > 1e-4) & (tl.min(w_c, axis=0) > 1e-4)
+        if can_haz_skip:
+            offs_all = tl.arange(0, M_PAD)
+            haz_all_m = tl.load(
+                HazAll_ptr + bh * stride_gb + ci * stride_gc + offs_all * stride_gm,
+                mask=offs_all < M,
+                other=0.0,
+            ).to(tl.float32)
+            if tl.max(haz_all_m, axis=0) == 0.0:
+                return
+
+        k_c = tl.load(K_ptr + bh * stride_kb + offs_c[:, None] * stride_kt + offs_d[None, :] * stride_kd)
+        if not USE_BF16_TC:
+            k_c = k_c.to(tl.float32)
 
         d_kc = tl.zeros((C, D), dtype=tl.float32)
         d_wc = tl.zeros((C,), dtype=tl.float32)
         d_eta_acc = 0.0
         d_tau_acc = 0.0
 
-        for m_start in range(0, M, BLOCK_M):
+        n_m: tl.constexpr = (M + BLOCK_M - 1) // BLOCK_M
+        for m_step in range(0, n_m):
+            m_tile = (m_step + ci * 3) % n_m
+            m_start = m_tile * BLOCK_M
             offs_m = m_start + tl.arange(0, BLOCK_M)
             mask_m = offs_m < M
-            gh_m = tl.load(
-                gH_ptr + bh * stride_gb + ci * stride_gc + offs_m * stride_gm,
-                mask=mask_m,
-                other=0.0,
-            ).to(tl.float32)
-            bw_m = tl.load(
-                BankW_ptr + bh * stride_bb + ci * stride_bc + offs_m * stride_bm,
-                mask=mask_m,
-                other=0.0,
-            ).to(tl.float32)
-            if tl.max(tl.abs(gh_m), axis=0) > 0.0:
-                idx_m = tl.load(
-                    BankIdx_ptr + bh * stride_bb + ci * stride_bc + offs_m * stride_bm,
+
+            need_tile = True
+            if can_haz_skip:
+                haz_m = tl.load(
+                    HazAll_ptr + bh * stride_gb + ci * stride_gc + offs_m * stride_gm,
                     mask=mask_m,
-                    other=0,
-                ).to(tl.int32)
-                k_m = tl.load(
-                    K_ptr + bh * stride_kb + idx_m[:, None] * stride_kt + offs_d[None, :] * stride_kd,
-                    mask=mask_m[:, None],
                     other=0.0,
                 ).to(tl.float32)
-                sim = _dot_tc(k_c, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
-                raw_ow = (sim - tau_h) * ow_scale
-                s_ow = tl.maximum(raw_ow, 0.0)
-                active_slot = (bw_m > 0.0) & mask_m
-                active = ((raw_ow > 0.0) & active_slot[None, :]).to(tl.float32)
+                need_tile = tl.max(haz_m, axis=0) > 0.0
 
-                d_eta_acc += tl.sum(w_c[:, None] * s_ow * gh_m[None, :])
-                d_wc += eta_h * tl.sum(s_ow * gh_m[None, :], axis=1)
+            if need_tile:
+                gh_m = tl.load(
+                    gH_ptr + bh * stride_gb + ci * stride_gc + offs_m * stride_gm,
+                    mask=mask_m,
+                    other=0.0,
+                ).to(tl.float32)
+                if tl.max(tl.abs(gh_m), axis=0) > 0.0:
+                    bw_m = tl.load(
+                        BankW_ptr + bh * stride_bb + ci * stride_bc + offs_m * stride_bm,
+                        mask=mask_m,
+                        other=0.0,
+                    ).to(tl.float32)
+                    idx_m = tl.load(
+                        BankIdx_ptr + bh * stride_bb + ci * stride_bc + offs_m * stride_bm,
+                        mask=mask_m,
+                        other=0,
+                    ).to(tl.int32)
+                    k_m = tl.load(
+                        K_ptr + bh * stride_kb + idx_m[:, None] * stride_kt + offs_d[None, :] * stride_kd,
+                        mask=mask_m[:, None],
+                        other=0.0,
+                    )
+                    if not USE_BF16_TC:
+                        k_m = k_m.to(tl.float32)
+                    sim = _dot_tc(k_c, tl.trans(k_m), USE_BF16_TC, DOT_PREC)
+                    raw_ow = (sim - tau_h) * ow_scale
+                    active_slot = (bw_m > 0.0) & mask_m
+                    active_b = (raw_ow > 0.0) & active_slot[None, :] & (gh_m[None, :] != 0.0)
+                    if tl.max(active_b.to(tl.int32)) > 0:
+                        s_ow = tl.maximum(raw_ow, 0.0)
+                        s_gh = s_ow * gh_m[None, :]
+                        d_eta_acc += tl.sum(w_c[:, None] * s_gh)
+                        d_wc += tl.sum(s_gh, axis=1)
 
-                ds_ow = eta_h * w_c[:, None] * gh_m[None, :] * active
-                d_kc += ow_scale * _dot_tc(ds_ow, k_m, USE_BF16_TC, DOT_PREC)
-                d_km = ow_scale * _dot_tc(tl.trans(ds_ow), k_c, USE_BF16_TC, DOT_PREC)
-                dr_dtau = tl.where(denom > 0.05, ow_scale * (sim - 1.0) / denom, -ow_scale)
-                d_tau_acc += tl.sum(ds_ow * dr_dtau)
+                        ds_ow = eta_h * w_c[:, None] * gh_m[None, :] * active_b.to(tl.float32)
+                        d_kc += _dot_tc(ds_ow, k_m, USE_BF16_TC, DOT_PREC)
+                        dr_dtau = tl.where(denom > 0.05, ow_scale * (sim - 1.0) / denom, -ow_scale)
+                        d_tau_acc += tl.sum(ds_ow * dr_dtau)
 
-                tl.atomic_add(
-                    dKbank_ptr + bh * stride_kb + idx_m[:, None] * stride_kt + offs_d[None, :] * stride_kd,
-                    d_km,
-                    mask=active_slot[:, None],
-                )
+                        row_has_ow = tl.max(active_b.to(tl.int32), axis=0) > 0
+                        d_km = ow_scale * _dot_tc(tl.trans(ds_ow), k_c, USE_BF16_TC, DOT_PREC)
+                        tl.atomic_add(
+                            dKbank_ptr + bh * stride_dkb + idx_m[:, None] * stride_dkt + offs_d[None, :] * stride_dkd,
+                            d_km,
+                            mask=row_has_ow[:, None],
+                            sem="relaxed",
+                        )
 
-        tl.store(dKchunk_ptr + bh * stride_kb + offs_c[:, None] * stride_kt + offs_d[None, :] * stride_kd, d_kc)
-        tl.store(dW_ptr + bh * stride_wb + offs_c * stride_wt, d_wc)
+        tl.store(
+            dKchunk_ptr + bh * stride_dkb + offs_c[:, None] * stride_dkt + offs_d[None, :] * stride_dkd,
+            ow_scale * d_kc,
+        )
+        tl.store(dW_ptr + bh * stride_wb + offs_c * stride_wt, eta_h * d_wc)
         tl.store(dEtaPart_ptr + bh * N_upd + ci, d_eta_acc)
         tl.store(dTauPart_ptr + bh * N_upd + ci, d_tau_acc)
 
@@ -666,12 +752,20 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         BH = B * H
         n_upd = max(1, N_c - 1)
         dev = q.device
-        block_m = _pick_block_m(M)
+        m_pad = _next_pow2(M)
+        bm_k1 = min(128, m_pad)
+        bm_k2 = min(64, m_pad)
         P = _next_pow2(M + C)
 
-        q_c = q.contiguous().float()
-        k_c = k.contiguous().float()
-        v_c = v.contiguous().float()
+        # Store Q/K/V natively in BF16 when using Ampere+ BF16 Tensor Cores (halves HBM traffic & saved VRAM!)
+        if use_bf16_tc:
+            q_tc = q.contiguous().bfloat16()
+            k_tc = k.contiguous().bfloat16()
+            v_tc = v.contiguous().bfloat16()
+        else:
+            q_tc = q.contiguous().float()
+            k_tc = k.contiguous().float()
+            v_tc = v.contiguous().float()
         w_c = w.contiguous().float()
         beta_flat = epi_beta.reshape(H).contiguous().float()
         eta_flat = eta_ow.reshape(H).contiguous().float()
@@ -688,7 +782,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         merge_src = torch.full((B, H, n_upd, M), -1, dtype=torch.int32, device=dev)
         haz_all = torch.zeros((B, H, n_upd, M), dtype=torch.float32, device=dev)
 
-        k_bh = k_c.view(BH, T, D)
+        k_bh = k_tc.view(BH, T, D)
         w_bh = w_c.view(BH, T)
         bidx_bh = bank_idx.view(BH, N_c, M)
         bw_bh = bank_w.view(BH, N_c, M)
@@ -711,7 +805,7 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
             cand_idx_buf = torch.empty((BH, P), dtype=torch.int32, device=dev)
             tmp_src_buf = torch.empty((BH, P), dtype=torch.int32, device=dev)
 
-            # Launch 1: Zero-Python-loop Fused Bank Build across ALL N_c - 1 chunks!
+            # Launch 1: Zero-Python-loop Fused Bank Build across ALL N_c - 1 chunks
             _compact_bank_build_fwd_kernel[(BH,)](
                 k_bh, w_bh, eta_flat, tau_flat, gamma_flat, meff_flat, noise_bh,
                 bidx_bh, bw_bh, msrc_bh, haz_bh,
@@ -721,15 +815,15 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
                 bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
                 msrc_bh.stride(0), msrc_bh.stride(1), msrc_bh.stride(2),
                 noise_bh.stride(0), noise_bh.stride(1), noise_bh.stride(2),
-                H=H, N_c=N_c, M=M, C=C, D=D, P=P, BLOCK_M=block_m,
+                H=H, N_c=N_c, M=M, C=C, D=D, P=P, BLOCK_M=bm_k1,
                 HAS_NOISE=has_noise, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
             )
 
         # Launch 2: Parallel O(T * M * D) Compact Episodic RBF Read across ALL (BH, N_c) chunks
-        y = torch.zeros_like(q_c)
+        y = torch.zeros((B, H, T, D), dtype=torch.float32, device=dev)
         w_sum = torch.zeros((B, H, T), dtype=torch.float32, device=dev)
-        q_bh = q_c.view(BH, T, D)
-        v_bh = v_c.view(BH, T, D)
+        q_bh = q_tc.view(BH, T, D)
+        v_bh = v_tc.view(BH, T, D)
         y_bh = y.view(BH, T, D)
         ws_bh = w_sum.view(BH, T)
 
@@ -737,13 +831,14 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
             q_bh, k_bh, v_bh, bidx_bh, bw_bh, beta_flat,
             y_bh, ws_bh,
             q_bh.stride(0), q_bh.stride(1), q_bh.stride(2),
+            y_bh.stride(0), y_bh.stride(1), y_bh.stride(2),
             bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
             ws_bh.stride(0), ws_bh.stride(1),
-            H=H, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
+            H=H, M=M, C=C, D=D, BLOCK_M=bm_k2, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
         )
 
         ctx.save_for_backward(
-            q_c, k_c, v_c, w_c,
+            q_tc, k_tc, v_tc, w_c,
             beta_flat, eta_flat, tau_flat, gamma_flat,
             bank_idx, bank_w, merge_src, haz_all,
             y, w_sum,
@@ -762,38 +857,42 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
     @staticmethod
     def backward(ctx, d_y: torch.Tensor, d_wsum: torch.Tensor):
         (
-            q_c, k_c, v_c, w_c,
+            q_tc, k_tc, v_tc, w_c,
             beta_flat, eta_flat, tau_flat, gamma_flat,
             bank_idx, bank_w, merge_src, haz_all,
             y, w_sum,
         ) = ctx.saved_tensors
-        B, H, T, D = q_c.shape
+        B, H, T, D = q_tc.shape
         C = ctx.chunk_size
         M = ctx.bank_size
         N_c = T // C
         BH = B * H
         n_upd = max(1, N_c - 1)
-        dev = q_c.device
-        block_m = _pick_block_m(M)
+        dev = q_tc.device
+        m_pad = _next_pow2(M)
+        bm_k3 = min(32, m_pad)
+        bm_k5 = min(64, m_pad)
+        bm_inv = min(128, m_pad)
         dot_prec = ctx.dot_prec
         use_bf16_tc = ctx.use_bf16_tc
 
         dy_c = d_y.contiguous().float()
         dws_c = d_wsum.squeeze(-1).contiguous().float()
 
-        d_q = torch.zeros_like(q_c)
-        d_k_atomic = torch.zeros_like(k_c)
-        d_k_chunk = torch.zeros_like(k_c)
-        d_v = torch.zeros_like(v_c)
+        d_q = torch.zeros((B, H, T, D), dtype=torch.float32, device=dev)
+        d_k_atomic = torch.zeros((B, H, T, D), dtype=torch.float32, device=dev)
+        d_k_chunk = torch.zeros((B, H, T, D), dtype=torch.float32, device=dev)
+        d_v = torch.zeros((B, H, T, D), dtype=torch.float32, device=dev)
         d_bank_w = torch.zeros_like(bank_w)
         d_beta_part = torch.zeros((BH, N_c), dtype=torch.float32, device=dev)
 
-        q_bh = q_c.view(BH, T, D)
-        k_bh = k_c.view(BH, T, D)
-        v_bh = v_c.view(BH, T, D)
+        q_bh = q_tc.view(BH, T, D)
+        k_bh = k_tc.view(BH, T, D)
+        v_bh = v_tc.view(BH, T, D)
         w_bh = w_c.view(BH, T)
         bidx_bh = bank_idx.view(BH, N_c, M)
         bw_bh = bank_w.view(BH, N_c, M)
+        msrc_bh = merge_src.view(BH, n_upd, M)
         haz_bh = haz_all.view(BH, n_upd, M)
         y_bh = y.view(BH, T, D)
         ws_bh = w_sum.view(BH, T)
@@ -805,46 +904,50 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
         dv_bh = d_v.view(BH, T, D)
         dbw_bh = d_bank_w.view(BH, N_c, M)
 
-        # Launch 3: Parallel O(T * M * D) RBF Read Backward
+        # Launch 3: Zero-spill parallel O(T * M * D) RBF Read Backward
         _compact_rbf_bwd_kernel[(BH, N_c)](
             q_bh, k_bh, v_bh, bidx_bh, bw_bh, beta_flat,
             y_bh, ws_bh, dy_bh, dws_bh,
             dq_bh, dka_bh, dv_bh, dbw_bh, d_beta_part,
             q_bh.stride(0), q_bh.stride(1), q_bh.stride(2),
+            y_bh.stride(0), y_bh.stride(1), y_bh.stride(2),
             bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
             ws_bh.stride(0), ws_bh.stride(1),
-            H=H, N_c=N_c, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
+            H=H, N_c=N_c, M=M, C=C, D=D, BLOCK_M=bm_k3,
+            DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc, SWIZZLE_STRIDE=5,
+            num_warps=4, num_stages=2,
         )
 
-        # Launch 4: Zero-Python-loop Fused Reverse Weight Scan (via 1 vectorized inverse-slot scatter)
+        # Launch 4: Triton merge-src inversion + single-vector register-carry reverse weight scan
         g_h = torch.zeros((B, H, n_upd, M), dtype=torch.float32, device=dev)
         d_w_in = torch.zeros_like(w_c)
         d_gamma_part = torch.zeros((BH,), dtype=torch.float32, device=dev)
         if N_c > 1:
-            inv_all = torch.full((B, H, n_upd, M + C + 1), -1, dtype=torch.int32, device=dev)
-            safe_src = torch.where(merge_src >= 0, merge_src, M + C).to(torch.long)
-            slot_ids = torch.arange(M, dtype=torch.int32, device=dev).view(1, 1, 1, M).expand(B, H, n_upd, M)
-            inv_all.scatter_(-1, safe_src, slot_ids)
-            inv_old_bh = inv_all[:, :, :, :M].contiguous().view(BH, n_upd, M)
-            inv_new_bh = inv_all[:, :, :, M : M + C].contiguous().view(BH, n_upd, C)
+            inv_old_bh = torch.full((BH, n_upd, M), -1, dtype=torch.int32, device=dev)
+            inv_new_bh = torch.full((BH, n_upd, C), -1, dtype=torch.int32, device=dev)
+            _invert_merge_src_kernel[(BH, n_upd)](
+                msrc_bh, inv_old_bh, inv_new_bh,
+                msrc_bh.stride(0), msrc_bh.stride(1), msrc_bh.stride(2),
+                inv_new_bh.stride(0), inv_new_bh.stride(1), inv_new_bh.stride(2),
+                M=M, C=C, BLOCK_M=bm_inv,
+            )
 
-            gw_a = torch.empty((BH, M), dtype=torch.float32, device=dev)
             gw_b = torch.empty((BH, M), dtype=torch.float32, device=dev)
             gh_bh = g_h.view(BH, n_upd, M)
             dwin_bh = d_w_in.view(BH, T)
 
             _compact_wscan_bwd_kernel[(BH,)](
                 dbw_bh, bw_bh, haz_bh, gamma_flat, inv_old_bh, inv_new_bh,
-                gw_a, gw_b,
+                gw_b,
                 gh_bh, dwin_bh, d_gamma_part,
                 bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
                 haz_bh.stride(0), haz_bh.stride(1), haz_bh.stride(2),
                 inv_new_bh.stride(0), inv_new_bh.stride(1), inv_new_bh.stride(2),
                 dwin_bh.stride(0), dwin_bh.stride(1),
-                H=H, N_c=N_c, M=M, C=C, BLOCK_M=block_m,
+                H=H, N_c=N_c, M=M, C=C, M_PAD=m_pad,
             )
 
-        # Launch 5: Parallel O(T * M * D) Overwrite Hazard Backward
+        # Launch 5: Zero-spill O(T * M * D) Overwrite Hazard Backward (exact HazAll==0 + active-tile skips)
         d_w_ow = torch.zeros_like(w_c)
         d_eta_part = torch.zeros((BH, n_upd), dtype=torch.float32, device=dev)
         d_tau_part = torch.zeros((BH, n_upd), dtype=torch.float32, device=dev)
@@ -853,13 +956,16 @@ class _FusedCompactEpisodicMemoryFn(torch.autograd.Function):
 
         if N_c > 2:
             _compact_ow_bwd_kernel[(BH, n_upd)](
-                k_bh, w_bh, bidx_bh, bw_bh, gh_bh, eta_flat, tau_flat,
+                k_bh, w_bh, bidx_bh, bw_bh, haz_bh, gh_bh, eta_flat, tau_flat,
                 dkc_bh, dka_bh, dwo_bh, d_eta_part, d_tau_part,
                 k_bh.stride(0), k_bh.stride(1), k_bh.stride(2),
+                dkc_bh.stride(0), dkc_bh.stride(1), dkc_bh.stride(2),
                 w_bh.stride(0), w_bh.stride(1),
                 bidx_bh.stride(0), bidx_bh.stride(1), bidx_bh.stride(2),
                 gh_bh.stride(0), gh_bh.stride(1), gh_bh.stride(2),
-                H=H, N_upd=n_upd, M=M, C=C, D=D, BLOCK_M=block_m, DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
+                H=H, N_upd=n_upd, M=M, M_PAD=m_pad, C=C, D=D, BLOCK_M=bm_k5,
+                DOT_PREC=dot_prec, USE_BF16_TC=use_bf16_tc,
+                num_warps=4, num_stages=2,
             )
 
         d_k = d_k_atomic + d_k_chunk
@@ -881,6 +987,7 @@ def _resolve_dot_prec(allow_tf32: bool | None, major: int) -> str:
     return "tf32" if (tf32_on and major >= 8) else "ieee"
 
 
+@torch.compiler.disable
 def fused_compact_episodic_memory(
     q: torch.Tensor,
     k: torch.Tensor,
@@ -901,8 +1008,9 @@ def fused_compact_episodic_memory(
     """Zero-Python-loop O(T * M * D) compact episodic memory on CUDA via Triton (exact PyTorch fallback on CPU).
 
     On Ampere/Hopper GPUs (`sm_80+`, e.g. A100/L4/H100):
-      - Automatically uses BF16 Tensor Core matmuls (`out_dtype=fp32`, preserving exact FP32 dynamic range &
-        state accumulation) whenever BF16 autocast is active or `q` is BF16 (unless `use_bf16_tc=False`).
+      - Automatically uses native BF16 Q/K/V Tensor Core matmuls (`out_dtype=fp32`, preserving exact FP32
+        dynamic range & state accumulation while halving Q/K/V HBM traffic & saved activation memory)
+        whenever BF16 autocast is active or `q` is BF16 (unless `use_bf16_tc=False`).
       - In pure FP32 mode, follows `torch.backends.cuda.matmul.allow_tf32` when `allow_tf32 is None`,
         while preserving strict `'ieee'` FP32 on Turing (`sm_75`) or whenever `allow_tf32=False`.
     """

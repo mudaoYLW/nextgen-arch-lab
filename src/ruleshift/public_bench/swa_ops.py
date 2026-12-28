@@ -410,6 +410,7 @@ def _select_swa_tiles(major: int, dtype: torch.dtype, head_dim: int, window_size
     return 32, 32
 
 
+@torch.compiler.disable
 def fused_sliding_window_attn(
     q: torch.Tensor,
     k: torch.Tensor,

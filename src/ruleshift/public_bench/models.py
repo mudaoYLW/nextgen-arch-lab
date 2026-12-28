@@ -963,12 +963,11 @@ class CompactEpisodicV3Layer(nn.Module):
         B, T, _ = u.shape
         H, d = self.n_heads, self.head_dim
         q, k, v, g = self.qkvg_proj(u).chunk(4, dim=-1)
-        q_f = F.normalize(q.view(B, T, H, d).transpose(1, 2).float(), p=2, dim=-1, eps=1e-5)
-        k_f = F.normalize(k.view(B, T, H, d).transpose(1, 2).float(), p=2, dim=-1, eps=1e-5)
-        v_f = v.view(B, T, H, d).transpose(1, 2).float()
-        g_f = torch.sigmoid(g.view(B, T, H, d).transpose(1, 2).float())
-        w = torch.sigmoid(self.write_proj(u).transpose(1, 2).float())
-        return q_f, k_f, v_f, g_f, w
+        q_f = F.normalize(q.view(B, T, H, d).transpose(1, 2).float(), p=2, dim=-1, eps=1e-5).contiguous()
+        k_f = F.normalize(k.view(B, T, H, d).transpose(1, 2).float(), p=2, dim=-1, eps=1e-5).contiguous()
+        v_f = v.view(B, T, H, d).transpose(1, 2).float().contiguous()
+        w = torch.sigmoid(self.write_proj(u).transpose(1, 2).float()).contiguous()
+        return q_f, k_f, v_f, g, w
 
     def forward(self, u: torch.Tensor) -> torch.Tensor:
         from ruleshift.public_bench.compact_ops import fused_compact_episodic_memory
@@ -982,7 +981,7 @@ class CompactEpisodicV3Layer(nn.Module):
         T = u_pad.shape[1]
         N_c = T // C
 
-        q_f, k_f, v_f, g_f, w = self._project(u_pad)
+        q_f, k_f, v_f, g, w = self._project(u_pad)
         if pad > 0:
             w = w.clone()
             w[:, :, T_orig:] = 0.0
@@ -1022,8 +1021,8 @@ class CompactEpisodicV3Layer(nn.Module):
             noise_scores=noise_scores,
         )
         alpha = w_sum / (epi_ridge + w_sum)
-        y = (g_f * (alpha * y_epi))[:, :, :T_orig, :].to(u.dtype)
-        return self.o_proj(y.transpose(1, 2).contiguous().view(B, T_orig, D))
+        y = (alpha * y_epi)[:, :, :T_orig, :].to(u.dtype).transpose(1, 2).reshape(B, T_orig, D)
+        return self.o_proj(y * torch.sigmoid(g[:, :T_orig, :]))
 
     @torch.no_grad()
     def forward_streaming_chunk(self, u_chunk: torch.Tensor, state: TriMemoryState) -> tuple[torch.Tensor, TriMemoryState]:
@@ -1031,7 +1030,7 @@ class CompactEpisodicV3Layer(nn.Module):
         B, C_act, D = u_chunk.shape
         H, d = self.n_heads, self.head_dim
         M_epi = state.bank_w.shape[2]
-        q_f, k_f, v_f, g_f, w = self._project(u_chunk)
+        q_f, k_f, v_f, g, w = self._project(u_chunk)
         w_c = torch.where(w > self.epi_write_thresh, w, torch.zeros_like(w)) if self.epi_write_thresh > 0.0 else w
 
         epi_beta, eta_ow, tau_ow, epi_ridge, chunk_decay = self._epi_hyperparams()
@@ -1071,8 +1070,8 @@ class CompactEpisodicV3Layer(nn.Module):
 
         new_st = TriMemoryState(state.M, new_bank_k, new_bank_v, new_bank_w, state.step_count + C_act)
         alpha = w_sum / (epi_ridge + w_sum)
-        y = (g_f * (alpha * y_epi)).to(u_chunk.dtype)
-        return self.o_proj(y.transpose(1, 2).contiguous().view(B, C_act, D)), new_st
+        y = (alpha * y_epi).to(u_chunk.dtype).transpose(1, 2).reshape(B, C_act, D)
+        return self.o_proj(y * torch.sigmoid(g)), new_st
 
 
 # ---------------------------------------------------------------------------
@@ -1373,7 +1372,16 @@ class PublicSequenceLM(nn.Module):
                 mixer.rope_scale = float(scale)
                 mixer.yarn_orig_max_len = int(orig_max_len)
 
-    def forward(self, tokens: torch.Tensor) -> torch.Tensor:
+    def set_epi_bank_size(self, bank_size: int) -> None:
+        """Override episodic bank capacity `M` at inference time (e.g. zero-retrain Iso-State sensitivity sweep)."""
+        for blk in self.blocks:
+            raw_blk = getattr(blk, "_orig_mod", blk)
+            mixer = getattr(raw_blk, "mixer", None)
+            if mixer is not None and hasattr(mixer, "epi_bank_size"):
+                mixer.epi_bank_size = int(bank_size)
+
+    def forward_features(self, tokens: torch.Tensor) -> torch.Tensor:
+        """Compute final normalized hidden states `[B, T, D]` before `lm_head` (enables chunked CE)."""
         x = self.tok_emb(tokens)
         use_ckpt = self.grad_checkpoint and self.training and torch.is_grad_enabled()
         for blk in self.blocks:
@@ -1381,7 +1389,10 @@ class PublicSequenceLM(nn.Module):
                 x = torch.utils.checkpoint.checkpoint(blk, x, use_reentrant=False)
             else:
                 x = blk(x)
-        return self.lm_head(self.final_norm(x))
+        return self.final_norm(x)
+
+    def forward(self, tokens: torch.Tensor) -> torch.Tensor:
+        return self.lm_head(self.forward_features(tokens))
 
     @torch.no_grad()
     def forward_streaming(
@@ -1404,7 +1415,8 @@ class PublicSequenceLM(nn.Module):
         dtype = self.tok_emb.weight.dtype
         kv_dtype = torch.get_autocast_dtype(dev.type) if torch.is_autocast_enabled(dev.type) else dtype
         keep_n: int | None = 1 if return_last_only else (int(return_last_n) if return_last_n is not None else None)
-        uses_fla = any(blk.mixer_type == "gdn_fla" for blk in self.blocks)
+        raw_blocks = [getattr(blk, "_orig_mod", blk) for blk in self.blocks]
+        uses_fla = any(blk.mixer_type == "gdn_fla" for blk in raw_blocks)
 
         if self.arch == "gdn_fla" and keep_n is None:
             return self.forward(tokens)
@@ -1417,7 +1429,7 @@ class PublicSequenceLM(nn.Module):
 
         states: list[Any] = []
         head_dim = self.cfg.d_model // self.cfg.n_heads
-        for blk in self.blocks:
+        for blk in raw_blocks:
             if blk.mixer_type == "gdn_fla":
                 states.append(fla_cache)
             elif blk.mixer_type in ("full_rope", "full_nope"):
@@ -1434,7 +1446,7 @@ class PublicSequenceLM(nn.Module):
         for start in range(0, T, C):
             end = min(T, start + C)
             x = self.tok_emb(tokens[:, start:end])
-            for li, blk in enumerate(self.blocks):
+            for li, blk in enumerate(raw_blocks):
                 x, states[li] = blk.forward_streaming_chunk(x, states[li])
             if keep_n is not None:
                 if end > T - keep_n:

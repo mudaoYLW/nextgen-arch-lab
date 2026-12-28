@@ -414,7 +414,8 @@ def evaluate_streaming_ppl_multi_length(
                 B = inp.shape[0]
                 dtype = model.tok_emb.weight.dtype
                 kv_dtype = amp_dtype if amp_on else dtype
-                uses_fla = any(blk.mixer_type == "gdn_fla" for blk in model.blocks)
+                raw_blocks = [getattr(blk, "_orig_mod", blk) for blk in model.blocks]
+                uses_fla = any(blk.mixer_type == "gdn_fla" for blk in raw_blocks)
                 fla_cache = None
                 if uses_fla:
                     from fla.models.utils import Cache
@@ -425,7 +426,7 @@ def evaluate_streaming_ppl_multi_length(
 
                 states = []
                 head_dim = model.cfg.d_model // model.cfg.n_heads
-                for blk in model.blocks:
+                for blk in raw_blocks:
                     if blk.mixer_type == "gdn_fla":
                         states.append(fla_cache)
                     elif blk.mixer_type in ("full_rope", "full_nope"):
@@ -439,7 +440,7 @@ def evaluate_streaming_ppl_multi_length(
                     for start in range(0, L, C):
                         end = min(L, start + C)
                         x = model.tok_emb(inp[:, start:end])
-                        for li, blk in enumerate(model.blocks):
+                        for li, blk in enumerate(raw_blocks):
                             x, states[li] = blk.forward_streaming_chunk(x, states[li])
                         logits = model.lm_head(model.final_norm(x)).float()
                         loss_tok = F.cross_entropy(
