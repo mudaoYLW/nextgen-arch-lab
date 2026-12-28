@@ -862,6 +862,12 @@ def _is_power_of_two(n: int) -> bool:
     return n >= 16 and (n & (n - 1)) == 0
 
 
+def _resolve_dot_prec(allow_tf32: bool | None, major: int) -> str:
+    """Resolve Triton `tl.dot` precision: follow global PyTorch TF32 flag when `allow_tf32 is None` on `sm_80+`."""
+    tf32_on = bool(torch.backends.cuda.matmul.allow_tf32) if allow_tf32 is None else bool(allow_tf32)
+    return "tf32" if (tf32_on and major >= 8) else "ieee"
+
+
 def fused_compact_episodic_memory(
     q: torch.Tensor,
     k: torch.Tensor,
@@ -876,9 +882,14 @@ def fused_compact_episodic_memory(
     chunk_decay: torch.Tensor | None = None,
     m_eff_bh: torch.Tensor | None = None,
     noise_scores: torch.Tensor | None = None,
-    allow_tf32: bool = False,
+    allow_tf32: bool | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Zero-Python-loop O(T * M * D) compact episodic memory on CUDA via Triton (exact PyTorch fallback on CPU)."""
+    """Zero-Python-loop O(T * M * D) compact episodic memory on CUDA via Triton (exact PyTorch fallback on CPU).
+
+    When `allow_tf32 is None` (default), follows `torch.backends.cuda.matmul.allow_tf32` on Ampere/Hopper (`sm_80+`),
+    unlocking TF32 Tensor Cores during A100/H100 training while preserving strict `'ieee'` FP32 on Turing (`sm_75`)
+    or whenever `allow_tf32=False` is passed explicitly (e.g. numerical parity checks).
+    """
     _, _, T, D = q.shape
     C = int(chunk_size)
     M = int(bank_size)
@@ -892,7 +903,7 @@ def fused_compact_episodic_memory(
         and (M + C) <= 1024
     ):
         major, _ = torch.cuda.get_device_capability(q.device)
-        dot_prec = "tf32" if (allow_tf32 and major >= 8) else "ieee"
+        dot_prec = _resolve_dot_prec(allow_tf32, major)
         return _FusedCompactEpisodicMemoryFn.apply(
             q, k, v, w, epi_beta, eta_ow, tau_ow, chunk_decay, C, M, m_eff_bh, noise_scores, dot_prec
         )

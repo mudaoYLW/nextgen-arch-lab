@@ -67,7 +67,7 @@ def check_swa_cuda_parity(device: torch.device) -> dict:
         qr, kr, vr = [t.clone().requires_grad_(True) for t in (q, k, v)]
         qf, kf, vf = [t.clone().requires_grad_(True) for t in (q, k, v)]
         or_ = ref_sliding_window_attn(qr, kr, vr, W)
-        of_ = fused_sliding_window_attn(qf, kf, vf, W)
+        of_ = fused_sliding_window_attn(qf, kf, vf, W, allow_tf32=(dt != torch.float32))
         (or_ * do).sum().backward()
         (of_ * do).sum().backward()
         out[name] = {
@@ -382,13 +382,23 @@ def main() -> None:
     model_lens = tuple(int(x) for x in args.model_lengths.split(",") if x.strip())
 
     print(f"=== O(T*M*D) Compact Episodic + O(T*W*D) Flash SWA Parity & Scaling ({device}) ===", flush=True)
+    prev_tf32 = bool(torch.backends.cuda.matmul.allow_tf32) if device.type == "cuda" else False
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = False
     swa_parity = check_swa_cuda_parity(device)
     print("SWA Parity:", json.dumps(swa_parity, indent=2), flush=True)
     parity = check_compact_cuda_parity(device)
     print("Compact Parity:", json.dumps(parity, indent=2), flush=True)
-    swa_res = bench_swa_scaling(device, lengths=swa_lens, total_tokens=args.total_tokens)
-    layer_res = bench_layer_scaling(device, lengths=layer_lens, total_tokens=args.total_tokens)
-    model_res = bench_full_18m_scaling(device, lengths=model_lens, total_tokens=args.total_tokens)
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    try:
+        swa_res = bench_swa_scaling(device, lengths=swa_lens, total_tokens=args.total_tokens)
+        layer_res = bench_layer_scaling(device, lengths=layer_lens, total_tokens=args.total_tokens)
+        model_res = bench_full_18m_scaling(device, lengths=model_lens, total_tokens=args.total_tokens)
+    finally:
+        if device.type == "cuda":
+            torch.backends.cuda.matmul.allow_tf32 = prev_tf32
 
     payload = {
         "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",

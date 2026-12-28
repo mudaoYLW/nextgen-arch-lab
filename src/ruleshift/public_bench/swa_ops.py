@@ -300,12 +300,20 @@ if HAS_TRITON:
 
 class _FusedSlidingWindowAttnFn(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, window_size: int, dot_prec: str) -> torch.Tensor:
+    def forward(
+        ctx,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        window_size: int,
+        dot_prec: str,
+        block_m: int,
+        block_n: int,
+    ) -> torch.Tensor:
         B, H, T, D = q.shape
         BH = B * H
         W = int(window_size)
         sm_scale = 1.0 / math.sqrt(float(D))
-        block_m, block_n = 32, 32
         is_fp32 = q.dtype == torch.float32
 
         q_c = q.contiguous()
@@ -334,6 +342,8 @@ class _FusedSlidingWindowAttnFn(torch.autograd.Function):
         ctx.window_size = W
         ctx.sm_scale = sm_scale
         ctx.dot_prec = dot_prec
+        ctx.block_m = block_m
+        ctx.block_n = block_n
         return out
 
     @staticmethod
@@ -344,7 +354,8 @@ class _FusedSlidingWindowAttnFn(torch.autograd.Function):
         W = ctx.window_size
         sm_scale = ctx.sm_scale
         dot_prec = ctx.dot_prec
-        block_m, block_n = 32, 32
+        block_m = ctx.block_m
+        block_n = ctx.block_n
         is_fp32 = q_c.dtype == torch.float32
 
         do_c = d_out.contiguous().to(q_c.dtype)
@@ -379,11 +390,18 @@ class _FusedSlidingWindowAttnFn(torch.autograd.Function):
             BLOCK_M=block_m, BLOCK_N=block_n,
             IS_FP32=is_fp32, DOT_PREC=dot_prec,
         )
-        return d_q, d_k, d_v, None, None
+        return d_q, d_k, d_v, None, None, None, None
 
 
 def _is_power_of_two(n: int) -> bool:
     return n >= 16 and (n & (n - 1)) == 0
+
+
+def _select_swa_tiles(major: int, dtype: torch.dtype, head_dim: int, window_size: int) -> tuple[int, int]:
+    """Use 64x64 Tensor Core tiles on Ampere/Hopper (`sm_80+`) for FP16/BF16 with `D <= 64, W >= 64`; else 32x32."""
+    if major >= 8 and dtype in (torch.float16, torch.bfloat16) and head_dim <= 64 and window_size >= 64:
+        return 64, 64
+    return 32, 32
 
 
 def fused_sliding_window_attn(
@@ -392,7 +410,7 @@ def fused_sliding_window_attn(
     v: torch.Tensor,
     window_size: int,
     *,
-    allow_tf32: bool = False,
+    allow_tf32: bool | None = None,
 ) -> torch.Tensor:
     """True O(T * W * D) Flash Sliding-Window Attention on CUDA (zero [T, T] mask; exact PyTorch fallback on CPU)."""
     _, _, T, D = q.shape
@@ -418,6 +436,8 @@ def fused_sliding_window_attn(
         and q.dtype in (torch.float16, torch.bfloat16, torch.float32)
     ):
         major, _ = torch.cuda.get_device_capability(q.device)
-        dot_prec = "tf32" if (allow_tf32 and major >= 8) else "ieee"
-        return _FusedSlidingWindowAttnFn.apply(q, k, v, W, dot_prec)
+        tf32_on = bool(torch.backends.cuda.matmul.allow_tf32) if allow_tf32 is None else bool(allow_tf32)
+        dot_prec = "tf32" if (tf32_on and major >= 8) else "ieee"
+        block_m, block_n = _select_swa_tiles(major, q.dtype, D, W)
+        return _FusedSlidingWindowAttnFn.apply(q, k, v, W, dot_prec, block_m, block_n)
     return ref_sliding_window_attn(q, k, v, W)

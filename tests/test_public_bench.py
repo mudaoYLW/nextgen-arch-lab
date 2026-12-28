@@ -618,5 +618,28 @@ def test_weight_decay_excludes_4d_scalar_hyperparams() -> None:
                 assert id(p) in decay_ids, f"Matrix param {arch}.{name} {tuple(p.shape)} missing from weight_decay!"
 
 
+def test_ampere_tf32_and_swa_tile_dispatch() -> None:
+    """Verify A100/Hopper TF32 auto-dispatch and 64x64 BF16/FP16 SWA tile selection helpers."""
+    from ruleshift.public_bench.compact_ops import _resolve_dot_prec
+    from ruleshift.public_bench.swa_ops import _select_swa_tiles
 
+    prev = torch.backends.cuda.matmul.allow_tf32
+    try:
+        torch.backends.cuda.matmul.allow_tf32 = True
+        assert _resolve_dot_prec(None, major=8) == "tf32"
+        assert _resolve_dot_prec(None, major=9) == "tf32"
+        assert _resolve_dot_prec(None, major=7) == "ieee"
+        assert _resolve_dot_prec(False, major=8) == "ieee"
 
+        torch.backends.cuda.matmul.allow_tf32 = False
+        assert _resolve_dot_prec(None, major=8) == "ieee"
+        assert _resolve_dot_prec(True, major=8) == "tf32"
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = prev
+
+    assert _select_swa_tiles(major=8, dtype=torch.bfloat16, head_dim=64, window_size=64) == (64, 64)
+    assert _select_swa_tiles(major=8, dtype=torch.float16, head_dim=64, window_size=128) == (64, 64)
+    assert _select_swa_tiles(major=8, dtype=torch.float32, head_dim=64, window_size=64) == (32, 32)
+    assert _select_swa_tiles(major=8, dtype=torch.bfloat16, head_dim=128, window_size=64) == (32, 32)
+    assert _select_swa_tiles(major=8, dtype=torch.bfloat16, head_dim=64, window_size=32) == (32, 32)
+    assert _select_swa_tiles(major=7, dtype=torch.float16, head_dim=64, window_size=64) == (32, 32)
