@@ -1,0 +1,522 @@
+{
+  "config": {
+    "arms": [
+      "gdn_hybrid"
+    ],
+    "seeds": [
+      123
+    ],
+    "steps": 5000,
+    "batch_size": 32,
+    "lr": 0.002,
+    "weight_decay": 0.05,
+    "max_seq_len": 512,
+    "d_model": 128,
+    "n_layers": 4,
+    "n_heads": 4,
+    "window_size": 72,
+    "chunk_size": 8,
+    "epi_bank_size": 64,
+    "iso_state": false,
+    "use_rb_cusum": true,
+    "smoke": false,
+    "device": "cuda",
+    "official_tasks_loaded": 901,
+    "official_max_pair_len_ex_padded_fill": 71,
+    "official_max_pair_len_all": 191
+  },
+  "solver_fidelity": {
+    "1d_move_1p": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_move_2p": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_move_3p": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_fill": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_padded_fill": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_flip": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_denoising_1c": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_denoising_mc": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_pcopy_1c": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_pcopy_mc": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_recolor_cmp": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    },
+    "1d_recolor_cnt": {
+      "correct": 50,
+      "total": 50,
+      "exact_match": 1.0
+    }
+  },
+  "per_seed": {
+    "gdn_hybrid": [
+      {
+        "arch": "gdn_hybrid",
+        "seed": 123,
+        "steps": 5000,
+        "d_model": 128,
+        "window_size": 72,
+        "iso_state": false,
+        "use_rb_cusum": true,
+        "epi_bank_size": 64,
+        "params_total": 857168,
+        "params_non_emb": 851024,
+        "state_floats_t256_batch1": {
+          "total": 46848,
+          "memory_layers": 10496,
+          "attn_kv_cache": 36352
+        },
+        "state_floats_t850_batch1": {
+          "total": 46848,
+          "memory_layers": 10496,
+          "attn_kv_cache": 36352
+        },
+        "state_floats_per_token_batch1_t256": 183.0,
+        "state_floats_per_token_batch1_t850": 55.115,
+        "train_loss_final": 0.00020888698054477572,
+        "probe_loss_final": 0.0,
+        "train_elapsed_s": 1814.374,
+        "eval_elapsed_s": 206.556,
+        "metrics": {
+          "clean_id_official": {
+            "exact_grid_acc": 1.0,
+            "teacher_forced_token_acc": 0.9999999990065892,
+            "n_tasks": 60.0
+          },
+          "clean_ood_comp": {
+            "exact_grid_acc": 0.05,
+            "teacher_forced_token_acc": 0.8626363734404247,
+            "n_tasks": 60.0
+          },
+          "clean_ood_official": {
+            "exact_grid_acc": 0.0,
+            "teacher_forced_token_acc": 0.8111854761838913,
+            "n_tasks": 60.0
+          },
+          "exam1_id_official": {
+            "pre_flip_1shot": 0.9166666666666666,
+            "pre_flip_3shot": 0.9166666666666666,
+            "pre_flip_4shot": 0.9166666666666666,
+            "post_flip_1shot": 0.9583333333333334,
+            "post_flip_2shot": 0.9583333333333334,
+            "post_flip_3shot": 0.9583333333333334,
+            "post_flip_4shot": 0.9583333333333334,
+            "stale_rule_err_1shot": 0.0,
+            "stale_rule_err_2shot": 0.0,
+            "stale_rule_err_mean": 0.0
+          },
+          "exam1_ood_comp": {
+            "pre_flip_1shot": 0.041666666666666664,
+            "pre_flip_3shot": 0.041666666666666664,
+            "pre_flip_4shot": 0.041666666666666664,
+            "post_flip_1shot": 0.08333333333333333,
+            "post_flip_2shot": 0.0,
+            "post_flip_3shot": 0.0,
+            "post_flip_4shot": 0.041666666666666664,
+            "stale_rule_err_1shot": 0.0,
+            "stale_rule_err_2shot": 0.0,
+            "stale_rule_err_mean": 0.0
+          },
+          "exam1_ood_official": {
+            "pre_flip_1shot": 0.0,
+            "pre_flip_3shot": 0.0,
+            "pre_flip_4shot": 0.0,
+            "post_flip_1shot": 0.0,
+            "post_flip_2shot": 0.0,
+            "post_flip_3shot": 0.0,
+            "post_flip_4shot": 0.0,
+            "stale_rule_err_1shot": 0.0,
+            "stale_rule_err_2shot": 0.0,
+            "stale_rule_err_mean": 0.0
+          },
+          "exam2_nonreset_bwt": {
+            "W0_before": 0.9583333333333334,
+            "W0_after": 0.875,
+            "BWT": -0.08333333333333337,
+            "W0_after_1demo": 0.9583333333333334,
+            "BWT_1demo": 0.0,
+            "min_token_gap": 605.0,
+            "mean_token_gap": 767.25
+          },
+          "exam3_fwt": {
+            "rot_C1st_2shot": 1.0,
+            "rot_C4th_2shot": 1.0,
+            "FWT_rot": 0.0,
+            "comp_cold_2shot": 0.0625,
+            "comp_primed_2shot": 0.0625,
+            "FWT_comp": 0.0
+          },
+          "exam4_noise": {
+            "clean5_acc": 1.0,
+            "noise20_acc": 1.0,
+            "corrupt_at_last_demo": 1.0,
+            "noise_drop": 0.0,
+            "empirical_noise_rate": 0.2
+          }
+        }
+      }
+    ]
+  },
+  "aggregate": {
+    "gdn_hybrid": {
+      "params_total": 857168,
+      "params_non_emb": 851024,
+      "epi_bank_size": 64,
+      "state_floats_t256_batch1": {
+        "total": 46848,
+        "memory_layers": 10496,
+        "attn_kv_cache": 36352
+      },
+      "state_floats_t850_batch1": {
+        "total": 46848,
+        "memory_layers": 10496,
+        "attn_kv_cache": 36352
+      },
+      "state_floats_per_token_batch1_t850": 55.115,
+      "metrics": {
+        "clean_id_official": {
+          "exact_grid_acc": {
+            "mean": 1.0,
+            "std": 0.0,
+            "formatted": "1.0000 \u00b1 0.0000"
+          },
+          "teacher_forced_token_acc": {
+            "mean": 0.9999999990065892,
+            "std": 0.0,
+            "formatted": "1.0000 \u00b1 0.0000"
+          },
+          "n_tasks": {
+            "mean": 60.0,
+            "std": 0.0,
+            "formatted": "60.0000 \u00b1 0.0000"
+          }
+        },
+        "clean_ood_comp": {
+          "exact_grid_acc": {
+            "mean": 0.05,
+            "std": 0.0,
+            "formatted": "0.0500 \u00b1 0.0000"
+          },
+          "teacher_forced_token_acc": {
+            "mean": 0.8626363734404247,
+            "std": 0.0,
+            "formatted": "0.8626 \u00b1 0.0000"
+          },
+          "n_tasks": {
+            "mean": 60.0,
+            "std": 0.0,
+            "formatted": "60.0000 \u00b1 0.0000"
+          }
+        },
+        "clean_ood_official": {
+          "exact_grid_acc": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "teacher_forced_token_acc": {
+            "mean": 0.8111854761838913,
+            "std": 0.0,
+            "formatted": "0.8112 \u00b1 0.0000"
+          },
+          "n_tasks": {
+            "mean": 60.0,
+            "std": 0.0,
+            "formatted": "60.0000 \u00b1 0.0000"
+          }
+        },
+        "exam1_id_official": {
+          "pre_flip_1shot": {
+            "mean": 0.9166666666666666,
+            "std": 0.0,
+            "formatted": "0.9167 \u00b1 0.0000"
+          },
+          "pre_flip_3shot": {
+            "mean": 0.9166666666666666,
+            "std": 0.0,
+            "formatted": "0.9167 \u00b1 0.0000"
+          },
+          "pre_flip_4shot": {
+            "mean": 0.9166666666666666,
+            "std": 0.0,
+            "formatted": "0.9167 \u00b1 0.0000"
+          },
+          "post_flip_1shot": {
+            "mean": 0.9583333333333334,
+            "std": 0.0,
+            "formatted": "0.9583 \u00b1 0.0000"
+          },
+          "post_flip_2shot": {
+            "mean": 0.9583333333333334,
+            "std": 0.0,
+            "formatted": "0.9583 \u00b1 0.0000"
+          },
+          "post_flip_3shot": {
+            "mean": 0.9583333333333334,
+            "std": 0.0,
+            "formatted": "0.9583 \u00b1 0.0000"
+          },
+          "post_flip_4shot": {
+            "mean": 0.9583333333333334,
+            "std": 0.0,
+            "formatted": "0.9583 \u00b1 0.0000"
+          },
+          "stale_rule_err_1shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "stale_rule_err_2shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "stale_rule_err_mean": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          }
+        },
+        "exam1_ood_comp": {
+          "pre_flip_1shot": {
+            "mean": 0.041666666666666664,
+            "std": 0.0,
+            "formatted": "0.0417 \u00b1 0.0000"
+          },
+          "pre_flip_3shot": {
+            "mean": 0.041666666666666664,
+            "std": 0.0,
+            "formatted": "0.0417 \u00b1 0.0000"
+          },
+          "pre_flip_4shot": {
+            "mean": 0.041666666666666664,
+            "std": 0.0,
+            "formatted": "0.0417 \u00b1 0.0000"
+          },
+          "post_flip_1shot": {
+            "mean": 0.08333333333333333,
+            "std": 0.0,
+            "formatted": "0.0833 \u00b1 0.0000"
+          },
+          "post_flip_2shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "post_flip_3shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "post_flip_4shot": {
+            "mean": 0.041666666666666664,
+            "std": 0.0,
+            "formatted": "0.0417 \u00b1 0.0000"
+          },
+          "stale_rule_err_1shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "stale_rule_err_2shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "stale_rule_err_mean": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          }
+        },
+        "exam1_ood_official": {
+          "pre_flip_1shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "pre_flip_3shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "pre_flip_4shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "post_flip_1shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "post_flip_2shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "post_flip_3shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "post_flip_4shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "stale_rule_err_1shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "stale_rule_err_2shot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "stale_rule_err_mean": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          }
+        },
+        "exam2_nonreset_bwt": {
+          "W0_before": {
+            "mean": 0.9583333333333334,
+            "std": 0.0,
+            "formatted": "0.9583 \u00b1 0.0000"
+          },
+          "W0_after": {
+            "mean": 0.875,
+            "std": 0.0,
+            "formatted": "0.8750 \u00b1 0.0000"
+          },
+          "BWT": {
+            "mean": -0.08333333333333337,
+            "std": 0.0,
+            "formatted": "-0.0833 \u00b1 0.0000"
+          },
+          "W0_after_1demo": {
+            "mean": 0.9583333333333334,
+            "std": 0.0,
+            "formatted": "0.9583 \u00b1 0.0000"
+          },
+          "BWT_1demo": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "min_token_gap": {
+            "mean": 605.0,
+            "std": 0.0,
+            "formatted": "605.0000 \u00b1 0.0000"
+          },
+          "mean_token_gap": {
+            "mean": 767.25,
+            "std": 0.0,
+            "formatted": "767.2500 \u00b1 0.0000"
+          }
+        },
+        "exam3_fwt": {
+          "rot_C1st_2shot": {
+            "mean": 1.0,
+            "std": 0.0,
+            "formatted": "1.0000 \u00b1 0.0000"
+          },
+          "rot_C4th_2shot": {
+            "mean": 1.0,
+            "std": 0.0,
+            "formatted": "1.0000 \u00b1 0.0000"
+          },
+          "FWT_rot": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "comp_cold_2shot": {
+            "mean": 0.0625,
+            "std": 0.0,
+            "formatted": "0.0625 \u00b1 0.0000"
+          },
+          "comp_primed_2shot": {
+            "mean": 0.0625,
+            "std": 0.0,
+            "formatted": "0.0625 \u00b1 0.0000"
+          },
+          "FWT_comp": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          }
+        },
+        "exam4_noise": {
+          "clean5_acc": {
+            "mean": 1.0,
+            "std": 0.0,
+            "formatted": "1.0000 \u00b1 0.0000"
+          },
+          "noise20_acc": {
+            "mean": 1.0,
+            "std": 0.0,
+            "formatted": "1.0000 \u00b1 0.0000"
+          },
+          "corrupt_at_last_demo": {
+            "mean": 1.0,
+            "std": 0.0,
+            "formatted": "1.0000 \u00b1 0.0000"
+          },
+          "noise_drop": {
+            "mean": 0.0,
+            "std": 0.0,
+            "formatted": "0.0000 \u00b1 0.0000"
+          },
+          "empirical_noise_rate": {
+            "mean": 0.2,
+            "std": 0.0,
+            "formatted": "0.2000 \u00b1 0.0000"
+          }
+        }
+      }
+    }
+  }
+}
