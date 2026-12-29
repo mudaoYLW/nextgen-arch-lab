@@ -1,0 +1,65 @@
+"""Phase 8 Track A Flagship Architectures (`DF-SDN v2+`, `BayesDelta-SR v2` + `ATCD-Head`, `SBRM-PEBF-CSTE`)."""
+
+from ruleshift.phase8.track_a.flagships.bayes_delta_sr_v2 import (
+    ATCDHeadState,
+    ATCDLogitHead,
+    BayesDeltaSRv2Layer,
+    BayesDeltaSRv2State,
+    clone_bayes_delta_state,
+    count_bayes_delta_live_state_floats,
+    rb_cusum_chunk_parallel,
+)
+from ruleshift.phase8.track_a.flagships.df_sdn_v2 import (
+    DFSDNv2Layer,
+    DFSDNv2State,
+    clone_df_sdn_state,
+    count_df_sdn_live_state_floats,
+    rb_cusum_chunk,
+)
+from ruleshift.phase8.track_a.flagships.lm import (
+    FLAGSHIP_ARCHS,
+    FlagshipATCDFinalBlock,
+    FlagshipBlock,
+    FlagshipModelConfig,
+    FlagshipSequenceLM,
+    build_flagship_model,
+    clip_track_a_gradients,
+    clone_flagship_state_tree,
+    count_flagship_live_state_floats,
+    split_track_a_weight_decay_params,
+)
+from ruleshift.phase8.track_a.flagships.sbrm_pebf_cste import (
+    SBRMPEBFCSTELayer,
+    SBRMPEBFCSTEState,
+    clone_sbrm_cste_state,
+    count_sbrm_cste_live_state_floats,
+)
+
+__all__ = [
+    "FLAGSHIP_ARCHS",
+    "FlagshipModelConfig",
+    "FlagshipBlock",
+    "FlagshipATCDFinalBlock",
+    "FlagshipSequenceLM",
+    "build_flagship_model",
+    "clone_flagship_state_tree",
+    "count_flagship_live_state_floats",
+    "split_track_a_weight_decay_params",
+    "clip_track_a_gradients",
+    "DFSDNv2State",
+    "DFSDNv2Layer",
+    "clone_df_sdn_state",
+    "count_df_sdn_live_state_floats",
+    "rb_cusum_chunk",
+    "BayesDeltaSRv2State",
+    "BayesDeltaSRv2Layer",
+    "ATCDHeadState",
+    "ATCDLogitHead",
+    "clone_bayes_delta_state",
+    "count_bayes_delta_live_state_floats",
+    "rb_cusum_chunk_parallel",
+    "SBRMPEBFCSTEState",
+    "SBRMPEBFCSTELayer",
+    "clone_sbrm_cste_state",
+    "count_sbrm_cste_live_state_floats",
+]

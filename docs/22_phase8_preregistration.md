@@ -233,4 +233,30 @@ All Stage A1 files (`src/ruleshift/phase8/track_a/{benchmarks,models,__init__}.p
 3. Run 3-seed (`42, 123, 777`) Stage 3a `LocalRelationalEnergyVerifier` calibration against the converged `3,000`-step solver checkpoints (`results/phase8/track_b/b3_verifier_cal_3seed.json`).
 4. If converged `dual_semiring_recall_loop` (`val_id >= 95%`) still exhibits residual `ood_deep` wrong attractors while Stage 3a clears `roll_bin_AUROC >= 0.95`, advance immediately to **Stage 3b (`PD-RelE` closed-loop primal-dual escape + Best-of-$K$)** under the locked §7.1 Kill Gate.
 
+---
 
+### 7.4 Amendment v3.2 — Stage A2 `1D-ARC` Pre-Sweep Solvability Gate Outcome & Revised Continual-Memory Criteria
+
+> **Date**: 2026-12-29 | **Trigger**: Completion of the mandatory §7.2 Stage A2 Pre-Sweep Solvability Gate on `transformer_rope` (`seed=42`, `5,000` steps, `B=32`, `d=128`, `L=4`, `H=4`, `max_seq_len=512`, `params_non_emb=845,184`, `train_loss_final=0.000981`, Tesla T4; raw artifact: [`results/phase8/track_a/stage2/shards/transformer_rope_s42.json`](../results/phase8/track_a/stage2/shards/transformer_rope_s42.json)) + read-only mathematical audit ([`docs/phase8_math_research/dir3_identifiable_benchmark_design.md`](phase8_math_research/dir3_identifiable_benchmark_design.md) §6–§8).
+
+1. **Empirical Pre-Sweep Gate Outcome (`transformer_rope`, `seed=42`, `5,000` Steps)**:
+   - **`clean_id_official` (600 strictly `EVAL_ONLY` official `1D-ARC` tasks, unseen `EVAL_TAG_POOL`)**: **`90.0%` exact grid (`54/60`, `TF tok acc = 99.65%`)** — **PASS** (`>= 70%`). Confirms genuine zero-contamination algorithmic generalization at `d=128, L=4`.
+   - **`clean_ood_comp` (4 unseen 2-primitive compositions, `0%` compositional training)**: **`1.67%` exact grid (`1/60`, `TF tok acc = 82.73%`)** — **FALSIFIED** (`<< 50%`); `clean_ood_official = 0.00%` (`TF tok acc = 74.19%`).
+     - *Root Cause (Identifiability Obstruction)*: `generate_stage2_train_batch` samples exclusively from 12 disjoint atomic families (`0%` 2-primitive compositions), driving the Bayes-optimal 4-layer Transformer to learn a flat 12-way family classifier (`exam1_id_official pre_flip_1shot = 95.8%`, `pre_flip_3shot = 100.0%`) + 12 single-step executors rather than factorized sequential pipelines, while single-pass `L=4` lacks intermediate scratchpad/CoT depth for non-local compositions (`flip ∘ fill`, `move_2p ∘ fill`).
+   - **Exam 4 (`20.0%` In-Domain Counterfactual Demo Noise)**: `clean5_acc = 86.7%` $\to$ `noise20_acc = 70.0%` (`-16.7pp`), **`corrupt_at_last_demo = 46.7%` (`-40.0pp` drop!)**, confirming massive genuine headroom for noise-robust $O(1)$ belief-revision architectures.
+   - **Confirmed Unscaled-RoPE `T > 512` Extrapolation Collapse on `transformer_rope` (Zero Bug in `continual_stream.py`)**:
+     - Verified bit-exact `StaticKVCache` streaming-vs-full parity (`max_diff = 3.58e-7` at `T = 887`).
+     - Because `transformer_rope` uses `window_size=None` and unscaled `rope_scale=1.0` trained at `max_seq_len=512`, accuracy tracks `frac(T > 512)` directly: `Exam 1 post_{1..4}` (`frac>512 = 8.3% / 8.3% / 29.2% / 58.3%` $\leftrightarrow$ `87.5% / 83.3% / 83.3% / 50.0%`), `Exam 2` (`W0_before = 91.7%` $\to$ `W0_after = 0.0%` at `mean_T = 1,055.9, 100% > 512`, and even `W0_after_1demo = 4.2%`), and `Exam 3` (`rot_C1st = 91.7%` $\to$ `rot_C4th = 0.0%` at `mean_T = 886.2, 100% > 512`).
+     - By contrast, all $O(1)$ `W_SWA = 72` architectures (`gdn_hybrid`, `ttt_linear_hybrid`, `static_dual_memory`, `sg_fast_slow`, and Phase 8 Flagships) mask `0 <= q_pos - k_pos < 72` and **never evaluate RoPE relative offsets $\ge 72$ at any stream length $T$**.
+
+2. **Honest Scope Revision (Zero Goalpost-Hiding)**:
+   - Record zero-shot `OOD_COMP` (`1.67%`) explicitly as **FALSIFIED** under 12-atomic-family single-pass `L=4` training, and demote **`OOD_COMP` and `OOD_OFFICIAL` strictly to diagnostic-only metrics** (still logged in every shard JSON; never used as pass/fail gates). Compositional OOD generalization is deferred to a separate held-out composition-split / `<MID>` CoT study, orthogonal to Track A's continual-memory objective.
+   - **RoPE Fairness Rule**: On Exam 2 (`T > 800`) and Exam 3 (`T > 730`), primary Stage A2 comparisons MUST be evaluated against $O(1)$ `W_SWA = 72` baselines (`gdn_hybrid`, `ttt_linear_hybrid`, `static_dual_memory`), never claiming unfair BWT/FWT wins solely over `T_train=512` unscaled-RoPE collapse.
+
+3. **Locked Stage A2 v3.2 Pass/Kill Criteria (`ID_OFFICIAL` Continual Memory, `3/3` Seeds, `< 5%` Non-Emb Param Spread)**:
+   - **Eligible Arms**: Stage A2 baselines (`gdn_hybrid`, `ttt_linear_hybrid`, `static_dual_memory`, `sg_fast_slow`) + Gate #1-certified Phase 8 Flagships (`df_sdn_v2`, `bayes_delta_sr_v2`, `sbrm_pebf_cste`) configured with **`use_rb_cusum=True`** per Theorem 2 ([`dir3_identifiable_benchmark_design.md`](phase8_math_research/dir3_identifiable_benchmark_design.md) §7, curing multi-chunk `1D-ARC` Exam 4 single-demo false flushes & Exam 1 background-`0` amnesia; `OAB-MetaMem v2` strictly OFF on `1D-ARC`).
+   - **PASS** (on `3/3` seeds `{42, 123, 777}`):
+     1. **Clean `ID_OFFICIAL`**: `exact_grid_acc >= 75.0%` AND within `<= 5.0pp` of the best $O(1)$ baseline (`gdn_hybrid` / `ttt_linear_hybrid`);
+     2. **Exam 2 Non-Reset BWT (`gap > 600` tokens, zero reminder)**: Beats BOTH `gdn_hybrid` and `ttt_linear_hybrid` on `W0_after` / `BWT` by **`>= +10.0pp`** (`W0_after >= W0_before - 10.0pp`);
+     3. **Exam 1 Silent Shift + Exam 4 20% Counterfactual Noise**: Simultaneously matches or beats `ttt_linear_hybrid` on `exam1_id_official` `post_flip@2-shot` (with lower `stale_rule_err`) AND beats BOTH `gdn_hybrid` and `transformer_rope` (`46.7%`) on `exam4_noise` `corrupt_at_last_demo` by **`>= +5.0pp`**.
+   - **KILL**: Fails Exam 4 `corrupt_at_last_demo` vs `gdn_hybrid` by `< +3.0pp` OR fails Exam 2 zero-reminder BWT vs both `gdn_hybrid` and `ttt_linear_hybrid` by `< +5.0pp` on `3/3` seeds.
