@@ -33,6 +33,12 @@ from ruleshift.phase8.track_a.flagships.bayes_delta_sr_v2 import (
     clone_bayes_delta_state,
     count_bayes_delta_live_state_floats,
 )
+from ruleshift.phase8.track_a.flagships.context_rope_gdn import (
+    ContextRoPEGDNLayer,
+    ContextRoPEGDNState,
+    clone_context_rope_gdn_state,
+    count_context_rope_gdn_live_state_floats,
+)
 from ruleshift.phase8.track_a.flagships.df_sdn_v2 import (
     DFSDNv2Layer,
     DFSDNv2State,
@@ -83,6 +89,10 @@ FLAGSHIP_ARCHS: tuple[str, ...] = (
     "gdn_clean",
     "gdn_fw_moe",
     "kalman_fw_moe",
+    "gdn_s45_conv",
+    "gdn_ctx_add",
+    "cr_gdn_wide",
+    "cr_gdn_pure",
 )
 
 
@@ -166,6 +176,8 @@ class FlagshipModelConfig:
 
 def clone_flagship_state_tree(obj: Any) -> Any:
     """Deep-clone any Flagship, Stage A1, or Stage A2 streaming state tree without mutating originals."""
+    if isinstance(obj, ContextRoPEGDNState):
+        return clone_context_rope_gdn_state(obj)
     if isinstance(obj, DFSDNv2State):
         return clone_df_sdn_state(obj)
     if isinstance(obj, (BayesDeltaSRv2State, ATCDHeadState)):
@@ -187,6 +199,8 @@ def clone_flagship_state_tree(obj: Any) -> Any:
 
 def count_flagship_live_state_floats(obj: Any) -> int:
     """Count exact total floating-point elements currently stored in a live Flagship/Track A state tree."""
+    if isinstance(obj, ContextRoPEGDNState):
+        return count_context_rope_gdn_live_state_floats(obj)
     if isinstance(obj, DFSDNv2State):
         return count_df_sdn_live_state_floats(obj)
     if isinstance(obj, (BayesDeltaSRv2State, ATCDHeadState)):
@@ -359,6 +373,56 @@ class FlagshipBlock(nn.Module):
             mixer_params = sum(p.numel() for p in self.mixer.parameters())
             deficit = max(0, 5 * cfg.d_model * cfg.d_model - mixer_params)
             d_ff = d_ff + int(round((deficit / (3.0 * float(cfg.d_model))) / 16.0)) * 16
+        elif mixer_type == "gdn_s45_conv":
+            self.mixer = ContextRoPEGDNLayer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                iso_state=cfg.iso_state,
+                wide_key=False,
+                n_groups=cfg.n_heads,
+                use_short_conv=True,
+                short_conv_k=cfg.short_conv_k,
+                ctx_mode="none",
+                archive_frac=0.0,
+                alpha_bias=4.5,
+                eta_bias=-0.5,
+            )
+        elif mixer_type == "gdn_ctx_add":
+            n_grp = 1 if cfg.iso_state else ((cfg.n_heads // 2) if (cfg.n_heads >= 4 and cfg.n_heads % 2 == 0) else 1)
+            self.mixer = ContextRoPEGDNLayer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                iso_state=cfg.iso_state,
+                wide_key=False,
+                n_groups=n_grp,
+                use_short_conv=False,
+                ctx_mode="add",
+                archive_frac=0.0,
+                alpha_bias=4.5,
+                eta_bias=-0.5,
+                rho_bias=3.0,
+            )
+        elif mixer_type in ("cr_gdn_wide", "cr_gdn_pure"):
+            self.mixer = ContextRoPEGDNLayer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                iso_state=cfg.iso_state,
+                wide_key=True,
+                use_short_conv=True,
+                short_conv_k=cfg.short_conv_k,
+                ctx_mode="rope",
+                archive_frac=1.0 if mixer_type == "cr_gdn_pure" else 0.5,
+                alpha_bias=4.5,
+                eta_bias=-0.5,
+                rho_bias=3.0,
+            )
+            # Keep Stage A2 total FLAGSHIP_ARCHS spread < 5% with zero FFN change on Stage A1 (delta_ff=0 at d=64, +16 at d=128)
+            mixer_params = sum(p.numel() for p in self.mixer.parameters())
+            deficit = max(0, int(4.5 * cfg.d_model * cfg.d_model) - mixer_params)
+            d_ff = d_ff + int((deficit / (3.0 * float(cfg.d_model))) // 16.0) * 16
         else:
             raise ValueError(f"Unsupported FlagshipBlock mixer_type {mixer_type!r}")
 

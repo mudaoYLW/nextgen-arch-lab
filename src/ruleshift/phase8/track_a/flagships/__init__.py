@@ -9,6 +9,12 @@ from ruleshift.phase8.track_a.flagships.bayes_delta_sr_v2 import (
     count_bayes_delta_live_state_floats,
     rb_cusum_chunk_parallel,
 )
+from ruleshift.phase8.track_a.flagships.context_rope_gdn import (
+    ContextRoPEGDNLayer,
+    ContextRoPEGDNState,
+    clone_context_rope_gdn_state,
+    count_context_rope_gdn_live_state_floats,
+)
 from ruleshift.phase8.track_a.flagships.df_sdn_v2 import (
     DFSDNv2Layer,
     DFSDNv2State,
@@ -59,6 +65,10 @@ __all__ = [
     "count_flagship_live_state_floats",
     "split_track_a_weight_decay_params",
     "clip_track_a_gradients",
+    "ContextRoPEGDNState",
+    "ContextRoPEGDNLayer",
+    "clone_context_rope_gdn_state",
+    "count_context_rope_gdn_live_state_floats",
     "DFSDNv2State",
     "DFSDNv2Layer",
     "clone_df_sdn_state",
