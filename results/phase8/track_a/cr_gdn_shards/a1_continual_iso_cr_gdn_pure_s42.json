@@ -1,0 +1,232 @@
+{
+  "config": {
+    "tasks": [
+      "a1_continual"
+    ],
+    "models": [
+      "cr_gdn_pure"
+    ],
+    "seeds": [
+      42
+    ],
+    "steps": 3000,
+    "batch_size": 64,
+    "eval_batches": 8,
+    "lr": 0.002,
+    "weight_decay": 0.05,
+    "bg_loss_weight": 0.25,
+    "d_model": 64,
+    "n_layers": 4,
+    "n_heads": 4,
+    "epi_bank_size": 8,
+    "iso_state": true,
+    "use_rb_cusum": false,
+    "window_size": 12,
+    "chunk_size": 8,
+    "smoke": false,
+    "threads": 1,
+    "device": "cuda"
+  },
+  "tasks": {
+    "a1_continual": {
+      "per_seed": {
+        "cr_gdn_pure": [
+          {
+            "task": "a1_continual",
+            "arch": "cr_gdn_pure",
+            "seed": 42,
+            "steps": 3000,
+            "iso_state": true,
+            "use_rb_cusum": false,
+            "epi_bank_size": 8,
+            "params_total": 214662,
+            "params_non_emb": 210566,
+            "state_floats_t128_batch1": {
+              "total": 5856,
+              "memory_layers": 3040,
+              "attn_kv_cache": 2816
+            },
+            "state_floats_t256_batch1": {
+              "total": 5856,
+              "memory_layers": 3040,
+              "attn_kv_cache": 2816
+            },
+            "train_loss_final": 1.8238548040390015,
+            "probe_loss_final": 0.0,
+            "train_elapsed_s": 438.121,
+            "eval_elapsed_s": 5.195,
+            "metrics": {
+              "id_eval": {
+                "id_5shot": 0.359375,
+                "id_10shot": 0.990234375,
+                "id_10_15_acc": 0.9820963541666666
+              },
+              "exam1_ood_flip": {
+                "ood_1shot": 0.236328125,
+                "ood_3shot": 0.255859375,
+                "ood_5shot": 0.205078125,
+                "ood_10shot": 0.423828125,
+                "post_flip_1shot": 0.15234375,
+                "post_flip_3shot": 0.16796875,
+                "post_flip_5shot": 0.11328125,
+                "post_flip_10shot": 0.376953125,
+                "stale_rule_err": 0.35456336178594877
+              },
+              "exam2_3_bwt_fwt": {
+                "W0_before": 0.54052734375,
+                "W0_after": 0.0244140625,
+                "BWT": -0.51611328125,
+                "W0_3shot": 0.236328125,
+                "W3_3shot": 0.1328125,
+                "FWT": -0.103515625
+              },
+              "exam4_noise": {
+                "noise_5shot": 0.16796875,
+                "noise_10shot": 0.3359375,
+                "noise_10_14_mean": 0.358984375,
+                "empirical_noise_rate": 0.2
+              }
+            }
+          }
+        ]
+      },
+      "aggregate": {
+        "cr_gdn_pure": {
+          "params_total": 214662,
+          "params_non_emb": 210566,
+          "epi_bank_size": 8,
+          "state_floats_t128_batch1": {
+            "total": 5856,
+            "memory_layers": 3040,
+            "attn_kv_cache": 2816
+          },
+          "state_floats_t256_batch1": {
+            "total": 5856,
+            "memory_layers": 3040,
+            "attn_kv_cache": 2816
+          },
+          "metrics": {
+            "id_eval": {
+              "id_5shot": {
+                "mean": 0.359375,
+                "std": 0.0,
+                "formatted": "0.3594 \u00b1 0.0000"
+              },
+              "id_10shot": {
+                "mean": 0.990234375,
+                "std": 0.0,
+                "formatted": "0.9902 \u00b1 0.0000"
+              },
+              "id_10_15_acc": {
+                "mean": 0.9820963541666666,
+                "std": 0.0,
+                "formatted": "0.9821 \u00b1 0.0000"
+              }
+            },
+            "exam1_ood_flip": {
+              "ood_1shot": {
+                "mean": 0.236328125,
+                "std": 0.0,
+                "formatted": "0.2363 \u00b1 0.0000"
+              },
+              "ood_3shot": {
+                "mean": 0.255859375,
+                "std": 0.0,
+                "formatted": "0.2559 \u00b1 0.0000"
+              },
+              "ood_5shot": {
+                "mean": 0.205078125,
+                "std": 0.0,
+                "formatted": "0.2051 \u00b1 0.0000"
+              },
+              "ood_10shot": {
+                "mean": 0.423828125,
+                "std": 0.0,
+                "formatted": "0.4238 \u00b1 0.0000"
+              },
+              "post_flip_1shot": {
+                "mean": 0.15234375,
+                "std": 0.0,
+                "formatted": "0.1523 \u00b1 0.0000"
+              },
+              "post_flip_3shot": {
+                "mean": 0.16796875,
+                "std": 0.0,
+                "formatted": "0.1680 \u00b1 0.0000"
+              },
+              "post_flip_5shot": {
+                "mean": 0.11328125,
+                "std": 0.0,
+                "formatted": "0.1133 \u00b1 0.0000"
+              },
+              "post_flip_10shot": {
+                "mean": 0.376953125,
+                "std": 0.0,
+                "formatted": "0.3770 \u00b1 0.0000"
+              },
+              "stale_rule_err": {
+                "mean": 0.35456336178594877,
+                "std": 0.0,
+                "formatted": "0.3546 \u00b1 0.0000"
+              }
+            },
+            "exam2_3_bwt_fwt": {
+              "W0_before": {
+                "mean": 0.54052734375,
+                "std": 0.0,
+                "formatted": "0.5405 \u00b1 0.0000"
+              },
+              "W0_after": {
+                "mean": 0.0244140625,
+                "std": 0.0,
+                "formatted": "0.0244 \u00b1 0.0000"
+              },
+              "BWT": {
+                "mean": -0.51611328125,
+                "std": 0.0,
+                "formatted": "-0.5161 \u00b1 0.0000"
+              },
+              "W0_3shot": {
+                "mean": 0.236328125,
+                "std": 0.0,
+                "formatted": "0.2363 \u00b1 0.0000"
+              },
+              "W3_3shot": {
+                "mean": 0.1328125,
+                "std": 0.0,
+                "formatted": "0.1328 \u00b1 0.0000"
+              },
+              "FWT": {
+                "mean": -0.103515625,
+                "std": 0.0,
+                "formatted": "-0.1035 \u00b1 0.0000"
+              }
+            },
+            "exam4_noise": {
+              "noise_5shot": {
+                "mean": 0.16796875,
+                "std": 0.0,
+                "formatted": "0.1680 \u00b1 0.0000"
+              },
+              "noise_10shot": {
+                "mean": 0.3359375,
+                "std": 0.0,
+                "formatted": "0.3359 \u00b1 0.0000"
+              },
+              "noise_10_14_mean": {
+                "mean": 0.358984375,
+                "std": 0.0,
+                "formatted": "0.3590 \u00b1 0.0000"
+              },
+              "empirical_noise_rate": {
+                "mean": 0.2,
+                "std": 0.0,
+                "formatted": "0.2000 \u00b1 0.0000"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
