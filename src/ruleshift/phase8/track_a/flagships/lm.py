@@ -39,6 +39,19 @@ from ruleshift.phase8.track_a.flagships.df_sdn_v2 import (
     clone_df_sdn_state,
     count_df_sdn_live_state_floats,
 )
+from ruleshift.phase8.track_a.flagships.minimal_fw_moe import (
+    CleanGDNLayer,
+    MinimalFastWeightMoELayer,
+    MinimalFWMoEState,
+    clone_minimal_fw_moe_state,
+    count_minimal_fw_moe_live_state_floats,
+)
+from ruleshift.phase8.track_a.flagships.minimal_kalman_delta import (
+    MinimalKalmanDeltaLayer,
+    MinimalKalmanDeltaState,
+    clone_minimal_kalman_state,
+    count_minimal_kalman_live_state_floats,
+)
 from ruleshift.phase8.track_a.flagships.sbrm_pebf_cste import (
     SBRMPEBFCSTELayer,
     SBRMPEBFCSTEState,
@@ -64,6 +77,12 @@ FLAGSHIP_ARCHS: tuple[str, ...] = (
     "bayes_delta_sr_v2",
     "bayes_delta_sr_v2_atcd",
     "sbrm_pebf_cste",
+    "kalman_delta_minimal",
+    "kalman_delta_huber",
+    "kalman_delta_flush",
+    "gdn_clean",
+    "gdn_fw_moe",
+    "kalman_fw_moe",
 )
 
 
@@ -151,6 +170,10 @@ def clone_flagship_state_tree(obj: Any) -> Any:
         return clone_df_sdn_state(obj)
     if isinstance(obj, (BayesDeltaSRv2State, ATCDHeadState)):
         return clone_bayes_delta_state(obj)
+    if isinstance(obj, MinimalFWMoEState):
+        return clone_minimal_fw_moe_state(obj)
+    if isinstance(obj, MinimalKalmanDeltaState):
+        return clone_minimal_kalman_state(obj)
     if isinstance(obj, SBRMPEBFCSTEState):
         return clone_sbrm_cste_state(obj)
     if isinstance(obj, tuple):
@@ -168,6 +191,10 @@ def count_flagship_live_state_floats(obj: Any) -> int:
         return count_df_sdn_live_state_floats(obj)
     if isinstance(obj, (BayesDeltaSRv2State, ATCDHeadState)):
         return count_bayes_delta_live_state_floats(obj)
+    if isinstance(obj, MinimalFWMoEState):
+        return count_minimal_fw_moe_live_state_floats(obj)
+    if isinstance(obj, MinimalKalmanDeltaState):
+        return count_minimal_kalman_live_state_floats(obj)
     if isinstance(obj, SBRMPEBFCSTEState):
         return count_sbrm_cste_live_state_floats(obj)
     if isinstance(obj, (tuple, list)):
@@ -300,6 +327,38 @@ class FlagshipBlock(nn.Module):
                 use_rb_cusum=cfg.use_rb_cusum,
                 window_size=cfg.window_size,
             )
+        elif mixer_type in ("kalman_delta_minimal", "kalman_delta_huber", "kalman_delta_flush"):
+            use_huber = mixer_type in ("kalman_delta_huber", "kalman_delta_flush")
+            use_flush = mixer_type == "kalman_delta_flush"
+            self.mixer = MinimalKalmanDeltaLayer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                iso_state=cfg.iso_state,
+                use_huber=use_huber,
+                use_flush=use_flush,
+                use_rb_cusum=cfg.use_rb_cusum,
+                window_size=cfg.window_size,
+            )
+        elif mixer_type == "gdn_clean":
+            self.mixer = CleanGDNLayer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                iso_state=cfg.iso_state,
+            )
+        elif mixer_type in ("gdn_fw_moe", "kalman_fw_moe"):
+            self.mixer = MinimalFastWeightMoELayer(
+                cfg.d_model,
+                cfg.n_heads,
+                chunk_size=cfg.chunk_size,
+                iso_state=cfg.iso_state,
+                use_kalman=(mixer_type == "kalman_fw_moe"),
+            )
+            # Match block non-embedding parameter count to standard 5*D^2 mixer (same pattern as FlagshipATCDFinalBlock)
+            mixer_params = sum(p.numel() for p in self.mixer.parameters())
+            deficit = max(0, 5 * cfg.d_model * cfg.d_model - mixer_params)
+            d_ff = d_ff + int(round((deficit / (3.0 * float(cfg.d_model))) / 16.0)) * 16
         else:
             raise ValueError(f"Unsupported FlagshipBlock mixer_type {mixer_type!r}")
 

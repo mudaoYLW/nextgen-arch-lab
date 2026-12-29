@@ -28,6 +28,19 @@ from ruleshift.phase8.track_a.flagships.lm import (
     count_flagship_live_state_floats,
     split_track_a_weight_decay_params,
 )
+from ruleshift.phase8.track_a.flagships.minimal_fw_moe import (
+    CleanGDNLayer,
+    MinimalFastWeightMoELayer,
+    MinimalFWMoEState,
+    clone_minimal_fw_moe_state,
+    count_minimal_fw_moe_live_state_floats,
+)
+from ruleshift.phase8.track_a.flagships.minimal_kalman_delta import (
+    MinimalKalmanDeltaLayer,
+    MinimalKalmanDeltaState,
+    clone_minimal_kalman_state,
+    count_minimal_kalman_live_state_floats,
+)
 from ruleshift.phase8.track_a.flagships.sbrm_pebf_cste import (
     SBRMPEBFCSTELayer,
     SBRMPEBFCSTEState,
@@ -58,6 +71,15 @@ __all__ = [
     "clone_bayes_delta_state",
     "count_bayes_delta_live_state_floats",
     "rb_cusum_chunk_parallel",
+    "MinimalFWMoEState",
+    "CleanGDNLayer",
+    "MinimalFastWeightMoELayer",
+    "clone_minimal_fw_moe_state",
+    "count_minimal_fw_moe_live_state_floats",
+    "MinimalKalmanDeltaState",
+    "MinimalKalmanDeltaLayer",
+    "clone_minimal_kalman_state",
+    "count_minimal_kalman_live_state_floats",
     "SBRMPEBFCSTEState",
     "SBRMPEBFCSTELayer",
     "clone_sbrm_cste_state",
