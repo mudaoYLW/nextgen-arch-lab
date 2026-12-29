@@ -50,41 +50,43 @@ Both Track A stages passed independent read-only Red-Team Gate #1 audits (`0 Cri
 
 ### Stage A1 — Synthetic Zero-Shortcut Suite (`NonPrefixStructuredOverwrite` + `ContinualRuleShift v2`, Gate #1d `PASS`)
 - **6 Matched-Param Arms (`4.12%` spread, `d=64, L=4, H=4, d_head=16, W=12, C=8`)**: `transformer_rope`, `gdn_hybrid`, `ttt_linear_hybrid`, `static_dual_memory`, `surprise_dual_memory` (Huber-CUSUM v2.0 + context-bound key + heteroscedastic predictor), `surprise_fast_slow_hybrid`.
-- **Standard (`M=32`) & Iso-State (`M=8`) GPU Run (~15–20 min on 1 T4/L4)**:
+- **Empirical Tesla T4 CUDA Verification (`20 steps × B=64`, `PyTorch 2.14.1+cu130`)**: All 6 arms verified green (`2.5s–10.4s` for 20 steps: `transformer_rope 2.5s`, `static_dual_memory 3.3s`, `ttt_linear_hybrid 3.9s`, `surprise_dual_memory 8.5s`, `gdn_hybrid 9.3s`, `surprise_fast_slow_hybrid 10.4s`; note `run_a1_probe.py` defaults to `--device cpu`, so ALWAYS pass `--device cuda`!).
+- **Standard (`M=32`) & Iso-State (`M=8`) GPU Run (~1–1.5h on T4 or ~25–35 min on L4/A100)**:
 ```bash
 # 1. NonPrefixStructuredOverwrite (Standard M=32 & Iso-State M=8, 3 seeds x 3000 steps x B=64 = 192K seqs)
-uv run python -u scripts/phase8/track_a/run_a1_probe.py \
-  --benchmark overwrite --arms all --seeds 42,123,777 --steps 3000 --batch-size 64 \
+python3 -u scripts/phase8/track_a/run_a1_probe.py \
+  --task a1_overwrite --models all --seeds 42,123,777 --steps 3000 --batch-size 64 --device cuda \
   --out results/phase8/track_a/a1_overwrite_std_3seed.json
-uv run python -u scripts/phase8/track_a/run_a1_probe.py \
-  --benchmark overwrite --iso-state --arms all --seeds 42,123,777 --steps 3000 --batch-size 64 \
+python3 -u scripts/phase8/track_a/run_a1_probe.py \
+  --task a1_overwrite --iso-state --models all --seeds 42,123,777 --steps 3000 --batch-size 64 --device cuda \
   --out results/phase8/track_a/a1_overwrite_iso_3seed.json
 
 # 2. ContinualRuleShift v2 (Exams 1-4: OOD few-shot + silent flip, zero-reset BWT, FWT, exact 20% in-world noise)
-uv run python -u scripts/phase8/track_a/run_a1_probe.py \
-  --benchmark continual --arms all --seeds 42,123,777 --steps 3000 --batch-size 64 \
+python3 -u scripts/phase8/track_a/run_a1_probe.py \
+  --task a1_continual --models all --seeds 42,123,777 --steps 3000 --batch-size 64 --device cuda \
   --out results/phase8/track_a/a1_continual_std_3seed.json
-uv run python -u scripts/phase8/track_a/run_a1_probe.py \
-  --benchmark continual --iso-state --arms all --seeds 42,123,777 --steps 3000 --batch-size 64 \
+python3 -u scripts/phase8/track_a/run_a1_probe.py \
+  --task a1_continual --iso-state --models all --seeds 42,123,777 --steps 3000 --batch-size 64 --device cuda \
   --out results/phase8/track_a/a1_continual_iso_3seed.json
 ```
 
 ### Stage A2 — Genuine Public `1D-ARC` Continual Concept-Stream + 7th Arm `sg_fast_slow` (Gate #1b `PASS`)
 - **Official Anchor**: All 901 `khalil-research/1D-ARC` tasks strictly `EVAL_ONLY` (`600 ID_OFFICIAL` across 12 families with `600/600 = 100.0%` programmatic generator fidelity + `301 OOD_OFFICIAL` across 6 disjoint families) + `4 OOD_COMP` unseen 2-primitive compositions + canonical $S_9$ SHA-256 zero-leakage guard.
 - **7 Matched-Param Arms (`3.98%` spread at `d=128, L=4, H=4, d_head=32, W_SWA=72, C=8, M=64`)**: All 6 Stage A1 arms + **`sg_fast_slow`** (zero-extra-read Huber-CUSUM Surprise-Gated GDN plasticity $(\tilde{\alpha}_t, \tilde{\beta}_t)$ with unconditional contraction $< 1$ + outlier-damped $\gamma \equiv 1$ archival slots).
-- **Mandatory Pre-Sweep Solvability Gate (`transformer_rope` `seed=42` $\ge 70\%$ `ID_OFFICIAL` & $\ge 50\%$ `OOD_COMP`), then 7-Arm × 3-Seed GPU Sweep (~30–45 min on 1 L4/A100)**:
+- **Empirical Tesla T4 CUDA Note (`d=128, B=32`)**: Training `10 steps` measured `1.5s` (`transformer_rope`) to `10.6s` (`gdn_hybrid`); full 901-task + 4-exam streaming eval runs `~138s–217s` per arm per seed at the end of training (`--shard-out` + `--merge-shards` are built in and Gate #1b audited for safe incremental checkpoints!).
+- **Mandatory Pre-Sweep Solvability Gate (`transformer_rope` `seed=42` $\ge 70\%$ `ID_OFFICIAL` & $\ge 50\%$ `OOD_COMP`), then 7-Arm × 3-Seed GPU Sweep**:
 ```bash
 # Ensure read-only official 1D-ARC JSONs exist on the GPU host:
-# git clone --depth 1 https://github.com/khalil-research/1D-ARC.git data/phase8/1d_arc && rm -rf data/phase8/1d_arc/.git
+git clone --depth 1 https://github.com/khalil-research/1D-ARC.git data/phase8/1d_arc && rm -rf data/phase8/1d_arc/.git
 
 # 1. Pre-sweep solvability gate on baseline transformer_rope (seed=42)
-uv run python -u scripts/phase8/track_a/run_a2_arc1d.py \
-  --arms transformer_rope --seeds 42 --steps 5000 --batch-size 32 --d-model 128 \
+python3 -u scripts/phase8/track_a/run_a2_arc1d.py \
+  --arms transformer_rope --seeds 42 --steps 5000 --batch-size 32 --d-model 128 --device cuda \
   --out results/phase8/track_a/stage2/a2_gate_transformer_s42.json
 
-# 2. Full 7-arm x 3-seed GPU sweep (once gate clears >= 70% ID_OFFICIAL & >= 50% OOD_COMP)
-uv run python -u scripts/phase8/track_a/run_a2_arc1d.py \
-  --arms all --seeds 42,123,777 --steps 5000 --batch-size 32 --d-model 128 \
+# 2. Full 7-arm x 3-seed GPU sweep (shard per arm/seed with --shard-out and combine via --merge-shards)
+python3 -u scripts/phase8/track_a/run_a2_arc1d.py \
+  --arms all --seeds 42,123,777 --steps 5000 --batch-size 32 --d-model 128 --device cuda \
   --out results/phase8/track_a/stage2/a2_arc1d_3seed.json
 ```
 - **Post-Sweep Gate**: Every Track A raw JSON MUST pass independent read-only Red-Team Audit Gate #2 before any claim or v1.1 architecture decision is made.
