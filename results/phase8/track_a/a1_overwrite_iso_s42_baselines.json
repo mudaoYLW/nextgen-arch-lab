@@ -1,0 +1,775 @@
+{
+  "config": {
+    "tasks": [
+      "a1_overwrite"
+    ],
+    "models": [
+      "transformer_rope",
+      "gdn_hybrid",
+      "ttt_linear_hybrid",
+      "static_dual_memory",
+      "surprise_fast_slow_hybrid"
+    ],
+    "seeds": [
+      42
+    ],
+    "steps": 3000,
+    "batch_size": 64,
+    "eval_batches": 8,
+    "lr": 0.002,
+    "weight_decay": 0.05,
+    "bg_loss_weight": 0.25,
+    "d_model": 64,
+    "n_layers": 4,
+    "n_heads": 4,
+    "epi_bank_size": 8,
+    "iso_state": true,
+    "window_size": 12,
+    "chunk_size": 8,
+    "threads": 1,
+    "device": "cuda"
+  },
+  "tasks": {
+    "a1_overwrite": {
+      "per_seed": {
+        "transformer_rope": [
+          {
+            "task": "a1_overwrite",
+            "arch": "transformer_rope",
+            "seed": 42,
+            "steps": 3000,
+            "iso_state": true,
+            "epi_bank_size": 8,
+            "params_total": 221888,
+            "params_non_emb": 217792,
+            "state_floats_t128_batch1": {
+              "total": 65536,
+              "memory_layers": 0,
+              "attn_kv_cache": 65536
+            },
+            "state_floats_t256_batch1": {
+              "total": 131072,
+              "memory_layers": 0,
+              "attn_kv_cache": 131072
+            },
+            "train_loss_final": 0.2300143539905548,
+            "probe_loss_final": 0.0,
+            "train_elapsed_s": 195.015,
+            "eval_elapsed_s": 4.32,
+            "metrics": {
+              "id": {
+                "acc": 0.998828125,
+                "overwrite_acc": 0.99921875,
+                "stale_err": 0.0,
+                "retain_acc": 0.9984375,
+                "bg_nll": 0.8219172654208206
+              },
+              "ood_2x": {
+                "acc": 0.3104383680555556,
+                "overwrite_acc": 0.2421875,
+                "stale_err": 0.05837673611111111,
+                "retain_acc": 0.3786892361111111,
+                "bg_nll": 0.8299723994389807
+              },
+              "heldout_cues": {
+                "acc": 0.9966796875,
+                "overwrite_acc": 0.99609375,
+                "stale_err": 0.000390625,
+                "retain_acc": 0.997265625,
+                "bg_nll": 0.8211514075242754
+              }
+            }
+          }
+        ],
+        "gdn_hybrid": [
+          {
+            "task": "a1_overwrite",
+            "arch": "gdn_hybrid",
+            "seed": 42,
+            "steps": 3000,
+            "iso_state": true,
+            "epi_bank_size": 8,
+            "params_total": 224816,
+            "params_non_emb": 220720,
+            "state_floats_t128_batch1": {
+              "total": 6016,
+              "memory_layers": 3200,
+              "attn_kv_cache": 2816
+            },
+            "state_floats_t256_batch1": {
+              "total": 6016,
+              "memory_layers": 3200,
+              "attn_kv_cache": 2816
+            },
+            "train_loss_final": 0.2101438343524933,
+            "probe_loss_final": 0.0,
+            "train_elapsed_s": 433.508,
+            "eval_elapsed_s": 5.628,
+            "metrics": {
+              "id": {
+                "acc": 0.9998046875,
+                "overwrite_acc": 1.0,
+                "stale_err": 0.0,
+                "retain_acc": 0.999609375,
+                "bg_nll": 0.8196145262281046
+              },
+              "ood_2x": {
+                "acc": 0.9773220486111112,
+                "overwrite_acc": 0.974609375,
+                "stale_err": 0.006293402777777778,
+                "retain_acc": 0.9800347222222222,
+                "bg_nll": 0.8264807151460579
+              },
+              "heldout_cues": {
+                "acc": 1.0,
+                "overwrite_acc": 1.0,
+                "stale_err": 0.0,
+                "retain_acc": 1.0,
+                "bg_nll": 0.818549893210679
+              }
+            }
+          }
+        ],
+        "ttt_linear_hybrid": [
+          {
+            "task": "a1_overwrite",
+            "arch": "ttt_linear_hybrid",
+            "seed": 42,
+            "steps": 3000,
+            "iso_state": true,
+            "epi_bank_size": 8,
+            "params_total": 224816,
+            "params_non_emb": 220720,
+            "state_floats_t128_batch1": {
+              "total": 4992,
+              "memory_layers": 2176,
+              "attn_kv_cache": 2816
+            },
+            "state_floats_t256_batch1": {
+              "total": 4992,
+              "memory_layers": 2176,
+              "attn_kv_cache": 2816
+            },
+            "train_loss_final": 1.6747952699661255,
+            "probe_loss_final": 0.0,
+            "train_elapsed_s": 611.498,
+            "eval_elapsed_s": 5.261,
+            "metrics": {
+              "id": {
+                "acc": 0.41875,
+                "overwrite_acc": 0.444140625,
+                "stale_err": 0.140234375,
+                "retain_acc": 0.393359375,
+                "bg_nll": 0.8264328131079499
+              },
+              "ood_2x": {
+                "acc": 0.2625868055555556,
+                "overwrite_acc": 0.3055555555555556,
+                "stale_err": 0.08072916666666667,
+                "retain_acc": 0.21961805555555555,
+                "bg_nll": 0.838844850148806
+              },
+              "heldout_cues": {
+                "acc": 0.016796875,
+                "overwrite_acc": 0.017578125,
+                "stale_err": 0.015234375,
+                "retain_acc": 0.016015625,
+                "bg_nll": 0.8291262716397633
+              }
+            }
+          }
+        ],
+        "static_dual_memory": [
+          {
+            "task": "a1_overwrite",
+            "arch": "static_dual_memory",
+            "seed": 42,
+            "steps": 3000,
+            "iso_state": true,
+            "epi_bank_size": 8,
+            "params_total": 222384,
+            "params_non_emb": 218288,
+            "state_floats_t128_batch1": {
+              "total": 4936,
+              "memory_layers": 2120,
+              "attn_kv_cache": 2816
+            },
+            "state_floats_t256_batch1": {
+              "total": 4936,
+              "memory_layers": 2120,
+              "attn_kv_cache": 2816
+            },
+            "train_loss_final": 0.28627365827560425,
+            "probe_loss_final": 0.0,
+            "train_elapsed_s": 478.599,
+            "eval_elapsed_s": 4.878,
+            "metrics": {
+              "id": {
+                "acc": 0.98828125,
+                "overwrite_acc": 0.980078125,
+                "stale_err": 0.01796875,
+                "retain_acc": 0.996484375,
+                "bg_nll": 0.8213335546806175
+              },
+              "ood_2x": {
+                "acc": 0.9646267361111112,
+                "overwrite_acc": 0.9733072916666666,
+                "stale_err": 0.005208333333333333,
+                "retain_acc": 0.9559461805555556,
+                "bg_nll": 0.8271854722801237
+              },
+              "heldout_cues": {
+                "acc": 0.989453125,
+                "overwrite_acc": 0.98203125,
+                "stale_err": 0.01484375,
+                "retain_acc": 0.996875,
+                "bg_nll": 0.8202544729129386
+              }
+            }
+          }
+        ],
+        "surprise_fast_slow_hybrid": [
+          {
+            "task": "a1_overwrite",
+            "arch": "surprise_fast_slow_hybrid",
+            "seed": 42,
+            "steps": 3000,
+            "iso_state": true,
+            "epi_bank_size": 8,
+            "params_total": 230858,
+            "params_non_emb": 226762,
+            "state_floats_t128_batch1": {
+              "total": 5736,
+              "memory_layers": 2920,
+              "attn_kv_cache": 2816
+            },
+            "state_floats_t256_batch1": {
+              "total": 5736,
+              "memory_layers": 2920,
+              "attn_kv_cache": 2816
+            },
+            "train_loss_final": 0.21032443642616272,
+            "probe_loss_final": 1.8551349639892578,
+            "train_elapsed_s": 1444.548,
+            "eval_elapsed_s": 10.824,
+            "metrics": {
+              "id": {
+                "acc": 0.999609375,
+                "overwrite_acc": 0.999609375,
+                "stale_err": 0.0,
+                "retain_acc": 0.999609375,
+                "bg_nll": 0.8196934306657258
+              },
+              "ood_2x": {
+                "acc": 0.9721137152777778,
+                "overwrite_acc": 0.9680989583333334,
+                "stale_err": 0.012369791666666666,
+                "retain_acc": 0.9761284722222222,
+                "bg_nll": 0.8256778266935824
+              },
+              "heldout_cues": {
+                "acc": 0.999609375,
+                "overwrite_acc": 0.99921875,
+                "stale_err": 0.00078125,
+                "retain_acc": 1.0,
+                "bg_nll": 0.8187131382607149
+              }
+            }
+          }
+        ]
+      },
+      "aggregate": {
+        "transformer_rope": {
+          "params_total": 221888,
+          "params_non_emb": 217792,
+          "epi_bank_size": 8,
+          "state_floats_t128_batch1": {
+            "total": 65536,
+            "memory_layers": 0,
+            "attn_kv_cache": 65536
+          },
+          "state_floats_t256_batch1": {
+            "total": 131072,
+            "memory_layers": 0,
+            "attn_kv_cache": 131072
+          },
+          "metrics": {
+            "id": {
+              "acc": {
+                "mean": 0.998828125,
+                "std": 0.0,
+                "formatted": "0.9988 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.99921875,
+                "std": 0.0,
+                "formatted": "0.9992 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.0,
+                "std": 0.0,
+                "formatted": "0.0000 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.9984375,
+                "std": 0.0,
+                "formatted": "0.9984 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8219172654208206,
+                "std": 0.0,
+                "formatted": "0.8219 \u00b1 0.0000"
+              }
+            },
+            "ood_2x": {
+              "acc": {
+                "mean": 0.3104383680555556,
+                "std": 0.0,
+                "formatted": "0.3104 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.2421875,
+                "std": 0.0,
+                "formatted": "0.2422 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.05837673611111111,
+                "std": 0.0,
+                "formatted": "0.0584 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.3786892361111111,
+                "std": 0.0,
+                "formatted": "0.3787 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8299723994389807,
+                "std": 0.0,
+                "formatted": "0.8300 \u00b1 0.0000"
+              }
+            },
+            "heldout_cues": {
+              "acc": {
+                "mean": 0.9966796875,
+                "std": 0.0,
+                "formatted": "0.9967 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.99609375,
+                "std": 0.0,
+                "formatted": "0.9961 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.000390625,
+                "std": 0.0,
+                "formatted": "0.0004 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.997265625,
+                "std": 0.0,
+                "formatted": "0.9973 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8211514075242754,
+                "std": 0.0,
+                "formatted": "0.8212 \u00b1 0.0000"
+              }
+            }
+          }
+        },
+        "gdn_hybrid": {
+          "params_total": 224816,
+          "params_non_emb": 220720,
+          "epi_bank_size": 8,
+          "state_floats_t128_batch1": {
+            "total": 6016,
+            "memory_layers": 3200,
+            "attn_kv_cache": 2816
+          },
+          "state_floats_t256_batch1": {
+            "total": 6016,
+            "memory_layers": 3200,
+            "attn_kv_cache": 2816
+          },
+          "metrics": {
+            "id": {
+              "acc": {
+                "mean": 0.9998046875,
+                "std": 0.0,
+                "formatted": "0.9998 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 1.0,
+                "std": 0.0,
+                "formatted": "1.0000 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.0,
+                "std": 0.0,
+                "formatted": "0.0000 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.999609375,
+                "std": 0.0,
+                "formatted": "0.9996 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8196145262281046,
+                "std": 0.0,
+                "formatted": "0.8196 \u00b1 0.0000"
+              }
+            },
+            "ood_2x": {
+              "acc": {
+                "mean": 0.9773220486111112,
+                "std": 0.0,
+                "formatted": "0.9773 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.974609375,
+                "std": 0.0,
+                "formatted": "0.9746 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.006293402777777778,
+                "std": 0.0,
+                "formatted": "0.0063 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.9800347222222222,
+                "std": 0.0,
+                "formatted": "0.9800 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8264807151460579,
+                "std": 0.0,
+                "formatted": "0.8265 \u00b1 0.0000"
+              }
+            },
+            "heldout_cues": {
+              "acc": {
+                "mean": 1.0,
+                "std": 0.0,
+                "formatted": "1.0000 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 1.0,
+                "std": 0.0,
+                "formatted": "1.0000 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.0,
+                "std": 0.0,
+                "formatted": "0.0000 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 1.0,
+                "std": 0.0,
+                "formatted": "1.0000 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.818549893210679,
+                "std": 0.0,
+                "formatted": "0.8185 \u00b1 0.0000"
+              }
+            }
+          }
+        },
+        "ttt_linear_hybrid": {
+          "params_total": 224816,
+          "params_non_emb": 220720,
+          "epi_bank_size": 8,
+          "state_floats_t128_batch1": {
+            "total": 4992,
+            "memory_layers": 2176,
+            "attn_kv_cache": 2816
+          },
+          "state_floats_t256_batch1": {
+            "total": 4992,
+            "memory_layers": 2176,
+            "attn_kv_cache": 2816
+          },
+          "metrics": {
+            "id": {
+              "acc": {
+                "mean": 0.41875,
+                "std": 0.0,
+                "formatted": "0.4188 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.444140625,
+                "std": 0.0,
+                "formatted": "0.4441 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.140234375,
+                "std": 0.0,
+                "formatted": "0.1402 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.393359375,
+                "std": 0.0,
+                "formatted": "0.3934 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8264328131079499,
+                "std": 0.0,
+                "formatted": "0.8264 \u00b1 0.0000"
+              }
+            },
+            "ood_2x": {
+              "acc": {
+                "mean": 0.2625868055555556,
+                "std": 0.0,
+                "formatted": "0.2626 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.3055555555555556,
+                "std": 0.0,
+                "formatted": "0.3056 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.08072916666666667,
+                "std": 0.0,
+                "formatted": "0.0807 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.21961805555555555,
+                "std": 0.0,
+                "formatted": "0.2196 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.838844850148806,
+                "std": 0.0,
+                "formatted": "0.8388 \u00b1 0.0000"
+              }
+            },
+            "heldout_cues": {
+              "acc": {
+                "mean": 0.016796875,
+                "std": 0.0,
+                "formatted": "0.0168 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.017578125,
+                "std": 0.0,
+                "formatted": "0.0176 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.015234375,
+                "std": 0.0,
+                "formatted": "0.0152 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.016015625,
+                "std": 0.0,
+                "formatted": "0.0160 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8291262716397633,
+                "std": 0.0,
+                "formatted": "0.8291 \u00b1 0.0000"
+              }
+            }
+          }
+        },
+        "static_dual_memory": {
+          "params_total": 222384,
+          "params_non_emb": 218288,
+          "epi_bank_size": 8,
+          "state_floats_t128_batch1": {
+            "total": 4936,
+            "memory_layers": 2120,
+            "attn_kv_cache": 2816
+          },
+          "state_floats_t256_batch1": {
+            "total": 4936,
+            "memory_layers": 2120,
+            "attn_kv_cache": 2816
+          },
+          "metrics": {
+            "id": {
+              "acc": {
+                "mean": 0.98828125,
+                "std": 0.0,
+                "formatted": "0.9883 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.980078125,
+                "std": 0.0,
+                "formatted": "0.9801 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.01796875,
+                "std": 0.0,
+                "formatted": "0.0180 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.996484375,
+                "std": 0.0,
+                "formatted": "0.9965 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8213335546806175,
+                "std": 0.0,
+                "formatted": "0.8213 \u00b1 0.0000"
+              }
+            },
+            "ood_2x": {
+              "acc": {
+                "mean": 0.9646267361111112,
+                "std": 0.0,
+                "formatted": "0.9646 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.9733072916666666,
+                "std": 0.0,
+                "formatted": "0.9733 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.005208333333333333,
+                "std": 0.0,
+                "formatted": "0.0052 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.9559461805555556,
+                "std": 0.0,
+                "formatted": "0.9559 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8271854722801237,
+                "std": 0.0,
+                "formatted": "0.8272 \u00b1 0.0000"
+              }
+            },
+            "heldout_cues": {
+              "acc": {
+                "mean": 0.989453125,
+                "std": 0.0,
+                "formatted": "0.9895 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.98203125,
+                "std": 0.0,
+                "formatted": "0.9820 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.01484375,
+                "std": 0.0,
+                "formatted": "0.0148 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.996875,
+                "std": 0.0,
+                "formatted": "0.9969 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8202544729129386,
+                "std": 0.0,
+                "formatted": "0.8203 \u00b1 0.0000"
+              }
+            }
+          }
+        },
+        "surprise_fast_slow_hybrid": {
+          "params_total": 230858,
+          "params_non_emb": 226762,
+          "epi_bank_size": 8,
+          "state_floats_t128_batch1": {
+            "total": 5736,
+            "memory_layers": 2920,
+            "attn_kv_cache": 2816
+          },
+          "state_floats_t256_batch1": {
+            "total": 5736,
+            "memory_layers": 2920,
+            "attn_kv_cache": 2816
+          },
+          "metrics": {
+            "id": {
+              "acc": {
+                "mean": 0.999609375,
+                "std": 0.0,
+                "formatted": "0.9996 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.999609375,
+                "std": 0.0,
+                "formatted": "0.9996 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.0,
+                "std": 0.0,
+                "formatted": "0.0000 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.999609375,
+                "std": 0.0,
+                "formatted": "0.9996 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8196934306657258,
+                "std": 0.0,
+                "formatted": "0.8197 \u00b1 0.0000"
+              }
+            },
+            "ood_2x": {
+              "acc": {
+                "mean": 0.9721137152777778,
+                "std": 0.0,
+                "formatted": "0.9721 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.9680989583333334,
+                "std": 0.0,
+                "formatted": "0.9681 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.012369791666666666,
+                "std": 0.0,
+                "formatted": "0.0124 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 0.9761284722222222,
+                "std": 0.0,
+                "formatted": "0.9761 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8256778266935824,
+                "std": 0.0,
+                "formatted": "0.8257 \u00b1 0.0000"
+              }
+            },
+            "heldout_cues": {
+              "acc": {
+                "mean": 0.999609375,
+                "std": 0.0,
+                "formatted": "0.9996 \u00b1 0.0000"
+              },
+              "overwrite_acc": {
+                "mean": 0.99921875,
+                "std": 0.0,
+                "formatted": "0.9992 \u00b1 0.0000"
+              },
+              "stale_err": {
+                "mean": 0.00078125,
+                "std": 0.0,
+                "formatted": "0.0008 \u00b1 0.0000"
+              },
+              "retain_acc": {
+                "mean": 1.0,
+                "std": 0.0,
+                "formatted": "1.0000 \u00b1 0.0000"
+              },
+              "bg_nll": {
+                "mean": 0.8187131382607149,
+                "std": 0.0,
+                "formatted": "0.8187 \u00b1 0.0000"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
