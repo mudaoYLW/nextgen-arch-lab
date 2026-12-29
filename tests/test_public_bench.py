@@ -809,3 +809,67 @@ def test_ruler_all_tasks_and_streaming_eval() -> None:
         )
         assert set(RULER_TASKS).issubset(set(res["256"].keys()))
         assert "stale_err" in res["256"]["mv_niah"]
+        assert "stale_err_tok1" in res["256"]["mv_niah"]
+
+
+def test_static_kv_cache_and_swa_window1_edge_cases() -> None:
+    """Verify StaticKVCache casts q (not full KV buffer) on dtype mismatch and SWA window_size=1 retains 0 cache."""
+    from ruleshift.stream.models import GatedCausalAttention, StaticKVCache
+
+    torch.manual_seed(0)
+    attn_full = GatedCausalAttention(d_model=32, n_heads=2, window_size=None).eval()
+    cache = StaticKVCache.allocate(1, 2, 16, 16, device=torch.device("cpu"), dtype=torch.bfloat16)
+    x = torch.randn(1, 4, 32, dtype=torch.float32)
+    out, new_cache = attn_full(x, kv_cache=cache, use_cache=True)
+    assert out.shape == (1, 4, 32)
+    assert new_cache is cache and cache.pos == 4
+    assert cache.k_buf.dtype == torch.bfloat16 and cache.v_buf.dtype == torch.bfloat16
+
+    attn_w1 = GatedCausalAttention(d_model=32, n_heads=2, window_size=1).eval()
+    out1, st1 = attn_w1(x, kv_cache=None, use_cache=True)
+    assert out1.shape == (1, 4, 32)
+    assert st1 is not None and st1[0].shape[2] == 0 and st1[1].shape[2] == 0
+    out2, st2 = attn_w1(x, kv_cache=st1, use_cache=True)
+    assert out2.shape == (1, 4, 32)
+    assert st2 is not None and st2[0].shape[2] == 0 and st2[1].shape[2] == 0
+
+
+def test_ruler_autoregressive_mv_niah_stale_err() -> None:
+    """Verify evaluate_ruler_suite uses true 2-step AR decode so stale token-1 -> stale token-2 registers as stale_err."""
+    import numpy as np
+    from ruleshift.public_bench.ruler import RulerVocabPools, evaluate_ruler_suite, generate_ruler_batch
+
+    enc = _make_mock_word_encoder(vocab_limit=512)
+    pools = RulerVocabPools(enc)
+    hay = np.asarray(enc("The quick brown fox jumps over the lazy dog near the quiet river. " * 200), dtype=np.uint16)
+
+    # Peek at the deterministic eval mv_niah batch so our mock model always emits stale_targets autoregressively.
+    rng_peek = np.random.default_rng(202601 + 256 * 17 + 0 * 1009)
+    ref_batch = generate_ruler_batch("mv_niah", hay, pools, batch_size=2, seq_len=256, rng=rng_peek, split="eval")
+    assert ref_batch.stale_targets is not None
+    stale_targets = ref_batch.stale_targets.clone()
+
+    class _MockStaleARModel(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.p = torch.nn.Parameter(torch.zeros(1))
+
+        def generate_streaming_greedy(self, prompt_tokens: torch.Tensor, max_new_tokens: int) -> torch.Tensor:
+            # Prompt must NOT contain the teacher-forced first gold answer token!
+            assert prompt_tokens.shape[1] == 256 - (max_new_tokens - 1)
+            return stale_targets[: prompt_tokens.shape[0], :max_new_tokens]
+
+    res = evaluate_ruler_suite(
+        _MockStaleARModel(),
+        hay,
+        pools,
+        lengths=(256,),
+        tasks=("mv_niah",),
+        n_samples_per_task=2,
+        device=torch.device("cpu"),
+        amp_dtype=torch.float32,
+    )
+    assert res["256"]["mv_niah"]["stale_err"] == 1.0
+    assert res["256"]["mv_niah"]["stale_err_tok1"] == 1.0
+    assert res["256"]["mv_niah"]["exact_match"] == 0.0
+

@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ruleshift-lab"
-version = "0.2.0"
-description = "End-to-end O(T) bounded content-overwrite episodic memory, Triton Flash SWA, and anchored multi-timescale hybrid sequence architectures"
+version = "1.0.0"
+description = "End-to-end O(T) Triton Flash SWA & bounded content-overwrite episodic memory — scaling dynamics from 18M to 130.7M FineWeb-Edu & RULER"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
@@ -26,7 +26,7 @@ viz = [
 [project.urls]
 Homepage = "https://github.com/mudaoYLW/nextgen-arch-lab"
 Repository = "https://github.com/mudaoYLW/nextgen-arch-lab"
-Documentation = "https://github.com/mudaoYLW/nextgen-arch-lab/blob/main/docs/TECHNICAL_REPORT_V0.2.md"
+Documentation = "https://github.com/mudaoYLW/nextgen-arch-lab/blob/main/docs/TECHNICAL_REPORT_V1.0.md"
 Issues = "https://github.com/mudaoYLW/nextgen-arch-lab/issues"
 
 [dependency-groups]

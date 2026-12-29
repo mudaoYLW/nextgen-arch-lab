@@ -227,9 +227,8 @@ class GatedCausalAttention(nn.Module):
             kv_cache.pos = T_tot
             k_full = kv_cache.k_buf[:, :, :T_tot, :]
             v_full = kv_cache.v_buf[:, :, :T_tot, :]
-            if k_full.dtype != q.dtype:
-                k_full = k_full.to(q.dtype)
-                v_full = v_full.to(q.dtype)
+            if q.dtype != k_full.dtype:
+                q = q.to(k_full.dtype)
             if T_prev == 0 and self.window_size is None:
                 out = F.scaled_dot_product_attention(q, k_full, v_full, is_causal=True)
             else:
@@ -256,7 +255,10 @@ class GatedCausalAttention(nn.Module):
             if use_cache:
                 if self.window_size is not None:
                     keep = max(0, self.window_size - 1)
-                    new_cache = (k_full[:, :, -keep:, :].detach(), v_full[:, :, -keep:, :].detach(), offset + T)
+                    if keep > 0:
+                        new_cache = (k_full[:, :, -keep:, :].detach(), v_full[:, :, -keep:, :].detach(), offset + T)
+                    else:
+                        new_cache = (k_full[:, :, :0, :].detach(), v_full[:, :, :0, :].detach(), offset + T)
                 else:
                     new_cache = (k_full.detach(), v_full.detach(), offset + T)
             else:
@@ -272,7 +274,10 @@ class GatedCausalAttention(nn.Module):
             if use_cache:
                 if self.window_size is not None:
                     keep = max(0, self.window_size - 1)
-                    new_cache = (k_full[:, :, -keep:, :].detach(), v_full[:, :, -keep:, :].detach(), offset + T)
+                    if keep > 0:
+                        new_cache = (k_full[:, :, -keep:, :].detach(), v_full[:, :, -keep:, :].detach(), offset + T)
+                    else:
+                        new_cache = (k_full[:, :, :0, :].detach(), v_full[:, :, :0, :].detach(), offset + T)
                 else:
                     new_cache = (k_full.detach(), v_full.detach(), offset + T)
             else:
