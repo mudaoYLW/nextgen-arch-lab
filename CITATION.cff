@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "nextgen-arch-lab: End-to-End O(T) Bounded Content-Overwrite Episodic Memory with Anchored Multi-Timescale Decay"
+title: "When Bounded Episodic KV Reverses Against Delta-Rule Fast Weights: End-to-End O(T) Triton Systems and Scaling Dynamics from 18M to 130.7M"
 message: "If you use this codebase, Triton kernels, or empirical findings in your research, please cite it using the metadata below."
 type: software
 authors:
@@ -7,8 +7,8 @@ authors:
 repository-code: "https://github.com/mudaoYLW/nextgen-arch-lab"
 url: "https://github.com/mudaoYLW/nextgen-arch-lab"
 license: Apache-2.0
-version: "0.2.0"
-date-released: "2026-12-27"
+version: "1.0.0"
+date-released: "2026-12-28"
 keywords:
   - sequence-modeling
   - episodic-memory
@@ -17,3 +17,4 @@ keywords:
   - triton-kernels
   - gated-deltanet
   - long-context
+  - ruler-benchmark

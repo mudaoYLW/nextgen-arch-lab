@@ -1,30 +1,42 @@
 # Documentation Index
 
-This directory contains the Phase A `v1.0` capstone report, self-contained English Technical Notes, the rigorous Phase 2–7 public-benchmark reports, and the preserved Phase 1 exploratory logs.
+This index organizes every document in `nextgen-arch-lab` by research lifecycle so readers can jump directly to the published **`v1.0.0` Technical Report**, trace the chronological **Phase A (Phases 2–7)** audit trail, or inspect the archived **Phase 1** logs.
 
-## Technical Notes & Capstone (Start Here)
+---
 
-| Document | Version | Summary |
-|---|---|---|
-| [**`21_125m_fineweb_and_ruler.md`**](21_125m_fineweb_and_ruler.md) | **Phase A `v1.0` Capstone (Latest)** | Controlled `130.7M × 2.0B` FineWeb-Edu 3-arm A100 showdown (`dual_memory_otm_anchored` vs `gdn_fla_hybrid` vs `transformer_rope + YaRN`), A100 `40.14×` / `16.10×` Triton scaling, `2K..16K` streaming PPL & `32K` VRAM, true 2-step autoregressive RULER (`2K..16K`), zero-retrain Iso-State (`M=32..512`), honest `18M → 130.7M` scale-reversal diagnosis, and Phase 8 handoff. |
-| [**`TECHNICAL_REPORT_V0.2.md`**](TECHNICAL_REPORT_V0.2.md) | v0.2.0 (Phase 6) | End-to-end $O(T)$ Flash SWA (`swa_ops.py`) + $O(T \cdot M \cdot D)$ Triton episodic memory (`compact_ops.py`), Anchored Multi-Timescale Decay (`dual_memory_otm_anchored`), weight-decay audit fix, 3-seed WikiText-103 / Passkey / Overwrite results, and explicit failure boundaries. |
-| [`TECHNICAL_REPORT_V0.1.md`](TECHNICAL_REPORT_V0.1.md) | v0.1.0 (Snapshot) | Immutable Phase 5 snapshot introducing the 5-kernel $O(T \cdot M \cdot D)$ Triton engine (`dual_memory_otm`). |
+## 1. Start Here — Published Technical Reports
 
-## Core Public-Benchmark Research Log (Phase 2 – Phase 7)
+| Document | Version | Status | Summary |
+|---|---|---|---|
+| [**`TECHNICAL_REPORT_V1.0.md`**](TECHNICAL_REPORT_V1.0.md) | **`v1.0.0`** | **Current (Phase A Capstone)** | Complete unified report: A100 $O(T)$ Triton systems (`40.14×` Flash SWA, `16.10×` Compact OTM), controlled `130.7M × 2.0B` FineWeb-Edu 3-arm showdown, true 2-step autoregressive RULER (`2K..16K`), the decisive `18M → 130.7M` scale reversal against `gdn_fla_hybrid`, zero-retrain Iso-State (`M=32..512`), 4 reproducible figures, and Phase 8 handoff. |
+| [`TECHNICAL_REPORT_V0.2.md`](TECHNICAL_REPORT_V0.2.md) | `v0.2.0` | Immutable Snapshot (Phase 6) | `18M` 3-seed WikiText-103 & T4 end-to-end $O(T)$ scaling with Flash SWA, anchored multi-timescale decay, and `weight_decay` audit fix. |
+| [`TECHNICAL_REPORT_V0.1.md`](TECHNICAL_REPORT_V0.1.md) | `v0.1.0` | Immutable Snapshot (Phase 5) | Initial 5-kernel $O(T \cdot M \cdot D)$ Triton episodic engine (`dual_memory_otm`). |
 
-All metrics in Phases 2–7 are backed by raw committed JSONs in [`../results/public_bench/`](../results/public_bench/).
+---
+
+## 2. Phase A Chronological Research Log (Phases 2–7, Audited)
+
+Every metric across Phases 2–7 is backed by raw committed JSONs in [`../results/public_bench/`](../results/public_bench/).
 
 - [**`../AUDIT_AND_RESET.md`**](../AUDIT_AND_RESET.md) — Forensic line-by-line audit of Phase 1 (`Domain 1–6`) and strict experimental methodology reset.
-- [**`../LINEAGE.md`**](../LINEAGE.md) — Unvarnished architecture lineage & falsification log (`Gen 0 → Phase 7`).
-- [**`21_125m_fineweb_and_ruler.md`**](21_125m_fineweb_and_ruler.md) — **Phase 7 (Phase A `v1.0` Capstone)**: `130.7M × 2.0B` FineWeb-Edu 3-arm A100 showdown, true 2-step AR RULER (`2K..16K`), Iso-State `M=32..512`, and `18M → 130.7M` scale-reversal verdict.
-- [**`20_flash_swa_and_anchored_decay.md`**](20_flash_swa_and_anchored_decay.md) — **Phase 6**: Whole-model $O(T)$ Flash SWA, Anchored Multi-Timescale Decay, `weight_decay` causal fix, native `T=2048` 5-arm showdown, and hard Overwrite negative result.
-- [**`19_otm_compact_episodic_memory.md`**](19_otm_compact_episodic_memory.md) — **Phase 5**: Pointer-indirected 5-kernel $O(T \cdot M \cdot D)$ Triton episodic engine (`dual_memory_otm`) and `T=512..8192` scaling.
-- [**`18_triton_zero_quad_vram_synergy_and_curriculum.md`**](18_triton_zero_quad_vram_synergy_and_curriculum.md) — **Phase 4**: Zero-`[B,H,T,T]` Triton ops, `StaticKVCache`, Occam's-razor `no_scratch` ablation, and Overwrite curriculum.
-- [**`17_trimemory_v2_audit_and_results.md`**](17_trimemory_v2_audit_and_results.md) — **Phase 3**: `TriMemoryV2Layer` (overflow consolidation + STE Top-$K$) and 7 external audit fixes.
-- [**`16_trimemory_theory_and_overflow_distillation.md`**](16_trimemory_theory_and_overflow_distillation.md) — **Theory & Pre-Registration**: Eviction cliff theorem and V2 design derivation.
-- [**`15_fair_audit_and_public_benchmarks.md`**](15_fair_audit_and_public_benchmarks.md) — **Phase 2**: Fair public benchmarks (MQAR, Stateful Overwrite, WikiText-103 + Passkey) against official `fla` Gated DeltaNet and full RoPE.
+- [**`../LINEAGE.md`**](../LINEAGE.md) — Unvarnished architecture lineage & falsification ledger (`Gen 0 → Phase 7`).
+- [**`21_125m_fineweb_and_ruler.md`**](21_125m_fineweb_and_ruler.md) — **Phase 7 (Raw Capstone Ledger)**: Full `200M..2.0B` step tables, `2K..16K` PPL & RULER per-task tables, Iso-State sweep, and mid-run audit notes.
+- [`20_flash_swa_and_anchored_decay.md`](20_flash_swa_and_anchored_decay.md) — **Phase 6**: Whole-model $O(T)$ Flash SWA, Anchored Multi-Timescale Decay, `weight_decay` causal fix, native `T=2048` 5-arm showdown, and hard Overwrite negative result.
+- [`19_otm_compact_episodic_memory.md`](19_otm_compact_episodic_memory.md) — **Phase 5**: Pointer-indirected 5-kernel $O(T \cdot M \cdot D)$ Triton episodic engine (`dual_memory_otm`) and `T=512..8192` scaling.
+- [`18_triton_zero_quad_vram_synergy_and_curriculum.md`](18_triton_zero_quad_vram_synergy_and_curriculum.md) — **Phase 4**: Zero-`[B,H,T,T]` Triton ops, `StaticKVCache`, Occam's-razor `no_scratch` ablation, and Overwrite curriculum.
+- [`17_trimemory_v2_audit_and_results.md`](17_trimemory_v2_audit_and_results.md) — **Phase 3**: `TriMemoryV2Layer` (overflow consolidation + STE Top-$K$) and 7 external audit fixes.
+- [`16_trimemory_theory_and_overflow_distillation.md`](16_trimemory_theory_and_overflow_distillation.md) — **Theory & Pre-Registration**: Eviction cliff theorem and V2 design derivation.
+- [`15_fair_audit_and_public_benchmarks.md`](15_fair_audit_and_public_benchmarks.md) — **Phase 2**: Fair public benchmarks (MQAR, Stateful Overwrite, WikiText-103 + Passkey) against official `fla` Gated DeltaNet and full RoPE.
 
-## Phase 1 Historical Archive (`Domain 1–6`, Audited)
+---
+
+## 3. Active Next Stage — Phase B / Phase 8
+
+Active work on closed-loop surprise/prediction-error fast-slow memory (Track A) and contractive test-time reasoning depth (Track B) lives on the [`feat/phase8-explore`](https://github.com/mudaoYLW/nextgen-arch-lab/tree/feat/phase8-explore) branch (`docs/22..27` and `src/ruleshift/phase8/`).
+
+---
+
+## 4. Phase 1 Historical Archive (`Domain 1–6`, Audited)
 
 > **Audit Notice:** Retained strictly for research traceability. See [`../AUDIT_AND_RESET.md`](../AUDIT_AND_RESET.md) for documented baseline handicaps, confounds, and single-seed variance caveats before citing any Phase 1 result.
 
